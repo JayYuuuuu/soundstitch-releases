@@ -493,6 +493,22 @@ nav .ni{font-size:16px;line-height:1}
 .vd.ok{color:var(--okText)} .vd.bad{color:var(--badText)} .vd.warn{color:var(--warnText)}
 .vd.mut{color:var(--t2)}
 
+/* 手机从共享库整段播放。只针对远程设备的操作不出现在这个目标下。 */
+.phone-mode #itemTabs [data-t=shared], .phone-mode #bAdd, .phone-mode #bNewRule,
+.phone-mode #forgePullRow, .phone-mode #speakPullRow, .phone-mode #bToneOpen,
+.phone-mode #fpSave, .phone-mode #itemMenuBtns button:not(:nth-child(2)):not(:nth-child(3)){display:none!important}
+.phone-mode #itemTabs {background:none;padding:0}
+.phone-mode #itemTabs button {background:none;box-shadow:none;padding:0;font-size:14px}
+body.phone-mode #pinout {cursor:default}
+#devbar .desktop-device-name {display:none}
+@media (min-width:900px) and (pointer:fine){
+  #devbar .desktop-device-name {display:inline}
+  #devbar .phone-device-name {display:none}
+}
+@media (prefers-color-scheme:dark){
+  #devbar .chip.sel:not(.off) .cname {color:var(--bg)}
+}
+
 /* ---------- 桌面 1100（A9）----------
  * tab 条留在底部，只是横排加文字——手机与桌面共用一套导航记忆。 */
 @media (min-width:900px) and (pointer:fine){
@@ -1332,12 +1348,12 @@ function wander(s, index, day) {
 }
 
 
-const isLive = p => !!p && p.online && (Date.now() - new Date(p.lastSeen || 0).getTime() < 60000);
+const isLive = p => !!p && (p.id === PHONE_ID || (p.online && Date.now() - new Date(p.lastSeen || 0).getTime() < 60000));
 /* 心跳很新、但指令通道还没建起来：冷启动和睡醒后的那几秒就是这个状态。
    🔴 以前这里和「离线」混作一谈，于是屏幕上写着「离线 · 心跳 0 分前」——自相矛盾，
    而真正该说的是「再等一下」。老版本 Mac（<0.26.5）永远 online=true，不会走到这条。 */
 const isWaking = p => !!p && !p.online && (Date.now() - new Date(p.lastSeen || 0).getTime() < 60000);
-const current = () => S.players.find(p => p.id === S.sel);
+const current = () => onPhone() ? phoneDevice() : S.players.find(p => p.id === S.sel);
 // 停在结尾 ≠ 暂停：进度条满格却写着「已暂停」，按下播放又什么都不发生（见 #bPlay）。
 // 半秒余量——AAC 最后一帧不会正好落在报上来的时长上。
 const ended = p => !!p && p.state === 'paused' && (p.duration || 0) > 0
@@ -1356,6 +1372,7 @@ function notePos(p) {
 }
 
 function shownPosition(p, d) {
+  if (p.id === PHONE_ID) return p.position;
   // 🔴 刚拖完的那一下，屏幕上必须是**刚拖到的位置**。Mac 端每条指令之后都会
   // publishStatus，但那一个往返之间 `p.position` 还是旧的——不覆盖的话进度条
   // 会先弹回原处再跳过去，看起来就是「这一拖没生效」，而下一步多半是再拖一次。
@@ -1566,7 +1583,8 @@ const CMD_LIMIT = { fetch: 180000, share: 120000, pull: 120000, speak: 120000,
                    play: 15000, load: 15000, tone: 15000 };
 
 async function cmd(action, payload = {}, after = null) {
-  if (!current()) return;
+  if (!current() || onPhone()) return;
+  const target = S.sel;
   clearTimeout(S.cmdTimer); clearTimeout(S.failTimer);
   S.cmd = 'idle';
   // 转圈只在 90 ms 后出现：多数指令 200 ms 内回报，立刻转圈反而更像卡顿。
@@ -1574,9 +1592,10 @@ async function cmd(action, payload = {}, after = null) {
   try {
     const rec = await api('/api/collections/ss_commands/records', { method: 'POST',
       body: JSON.stringify({ player: S.sel, action, payload, status: 'pending' }) });
+    if (S.sel !== target) return;
     watch(rec.id, CMD_LIMIT[action] || 8000, after);
     if (action === 'play' && payload.itemId && S.watch) S.watch.playing = payload.itemId;
-  } catch (e) { fail(String(e.message || e)); }
+  } catch (e) { if (S.sel === target) fail(String(e.message || e)); }
 }
 
 /* 🔴 回执走 SSE，轮询退成兜底。
@@ -1604,7 +1623,7 @@ function watch(id, limit = 8000, after = null) {
     // 网络抖一下不该让整条 watch 就此停住（转圈会一直挂在那儿）。接着数时间，
     // 该判死的时候由下面那几条判。
     catch { rec = null; }
-    if (rec && settleCommand(rec)) return;
+    if (S.watch?.id !== id || (rec && settleCommand(rec))) return;
     const p = current();
     // 🔴 连接中要接着等，别按 8 秒判死。Mac 端 0.26.5 起会在订阅成功后补读
     // 订阅前积压的指令（宽限 90 秒），所以这条命令多半马上就会被执行 ——
@@ -1660,7 +1679,7 @@ function giveUp(id, msg) {
 }
 /* 声拼控制台 v2 —— 按设计稿 A1–A10 实现（项目「音频编辑器界面设计方案」）。
  *
- * 普通播放驱动 Mac 上的音频和音箱；在控制端试听时，浏览器自己播。
+ * 按设备栏选择播放目标；手机目标使用系统媒体播放器，远程目标沿用 Mac 指令。
  * 单文件、零依赖、零构建，和 Mac 端同一原则。
  *
  * v2 只重写了**视图层**。所有和 Mac 端孪生的算术原样保留（见下面那段），
@@ -1686,9 +1705,230 @@ const S = {
   localAudition: null,
   devTarget: null, compact: false, endMode: null, openHist: null, itemSig: null,
   authAt: 0, uid: localStorage.ssUid || '', fish: null, spk: null, spkBusy: false,
+  sharedStatus: '', sharedLoad: null,
   /* 素材栏的视图状态：分类、收藏（id 表）、最近播过（id 队列，新的在前） */
   cat: localStorage.ssCat || 'all', fav: readLS('ssFav', {}), recent: readLS('ssRecent', []),
 };
+
+/* 手机是当前页面的播放目标，不在远程设备表登记。媒体只在用户点播后读取。 */
+const PHONE_ID = '@phone';
+const onPhone = () => S.sel === PHONE_ID;
+const phone = {
+  audio: null, item: null, queue: null, url: '', preparing: null, message: '',
+  volume: 1, hardwareVolume: false, wake: null, wakePending: false,
+};
+function phoneAudio() {
+  if (phone.audio) return phone.audio;
+  const a = phone.audio = new Audio();
+  a.preload = 'metadata';
+  a.setAttribute('playsinline', '');
+  a.volume = 0.5;
+  phone.hardwareVolume = a.volume !== 0.5;
+  a.volume = phone.volume;
+  for (const event of ['playing', 'pause', 'ended', 'loadedmetadata', 'seeked', 'error']) {
+    a.addEventListener(event, () => {
+      if (!onPhone()) return;
+      if (event === 'error' && a.error) phone.message = '音频播放失败，请重新点选素材';
+      if (event === 'playing') phone.message = '';
+      updatePhoneWake();
+      renderNow();
+    });
+  }
+  return a;
+}
+async function updatePhoneWake() {
+  const wanted = () => onPhone() && !document.hidden && phone.audio && !phone.audio.paused;
+  if (!wanted()) { if (phone.wake) await phone.wake.release().catch(() => {}); return; }
+  if (!navigator.wakeLock || phone.wake || phone.wakePending) return;
+  phone.wakePending = true;
+  try {
+    const lock = await navigator.wakeLock.request('screen');
+    phone.wake = lock;
+    lock.addEventListener('release', () => { if (phone.wake === lock) phone.wake = null; });
+    if (!wanted()) await lock.release();
+  } catch {} finally { phone.wakePending = false; }
+}
+document.addEventListener('visibilitychange', updatePhoneWake);
+function clearPhone() {
+  phone.preparing?.abort();
+  phone.preparing = null;
+  if (phone.audio) {
+    phone.audio.pause();
+    phone.audio.removeAttribute('src');
+    phone.audio.load();
+  }
+  if (phone.url) URL.revokeObjectURL(phone.url);
+  phone.url = ''; phone.item = null; phone.queue = null; phone.message = '';
+  updatePhoneWake();
+}
+function phoneFree() {
+  const q = phone.queue, a = phone.audio;
+  if (!q || a.ended || a.currentTime >= q.total) return null;
+  const elapsed = a.currentTime, within = elapsed % q.span;
+  let start = 0;
+  const index = q.list.findIndex(it => {
+    if (within < start + it.duration) return true;
+    start += it.duration; return false;
+  });
+  const i = Math.max(0, index), row = q.list[i], offset = Math.max(0, within - start);
+  return { list: q.list, order: q.order, index: i, offset, play: row.play, elapsed,
+    lap: Math.floor(elapsed / q.span) * q.laps + (row.lap || 0),
+    left: q.total - elapsed, gapping: offset >= row.play, gapLeft: row.duration - offset,
+    next: q.list[(i + 1) % q.list.length] };
+}
+function phoneDevice() {
+  const a = phone.audio, f = phoneFree();
+  return { id: PHONE_ID, label: '这台手机', online: true, volumeKind: 'app', volume: phone.volume,
+    state: !phone.item ? 'idle' : a.paused ? 'paused' : 'playing',
+    currentItem: f?.list[f.index].id || phone.item?.id,
+    currentName: phone.item?.name, duration: phone.queue?.total || (Number.isFinite(a?.duration) ? a.duration : phone.item?.duration) || 0,
+    position: a?.currentTime || 0 };
+}
+async function resumePhone() {
+  const a = phoneAudio(), item = phone.item;
+  if (!item) return;
+  try {
+    try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch {}
+    if (a.ended) a.currentTime = 0;
+    await a.play();
+  } catch (e) {
+    if (!onPhone() || item !== phone.item || e.name === 'AbortError') return;
+    phone.message = e.name === 'NotAllowedError' ? '已准备好，点 ▶ 播放' : '音频播放失败，请重新点选素材';
+    renderNow();
+  }
+}
+function phonePlay(it) {
+  clearPhone();
+  phone.item = it;
+  phoneAudio().src = sharedURL(it);
+  resumePhone(); renderNow();
+}
+function renderPhone(p) {
+  const f = phoneFree(), a = phone.audio, playing = p.state === 'playing';
+  $('#bars').replaceChildren();
+  $('#pintitle').textContent = f ? f.list[f.index].name : (p.currentName || '选一条素材播放');
+  if (!S.seekHeld) $('#pinsub').textContent = timeRead(p.position, p.duration);
+  renderSeek(p, p.position, p.duration);
+  const badge = $('#evi');
+  badge.textContent = phone.preparing ? '准备中' : phone.message ? (phone.message.includes('▶') ? '点 ▶ 播放' : '播放失败') : a?.ended ? '已播完' : playing ? '播放中' : phone.item ? '已暂停' : '空闲';
+  badge.className = 'badge ' + (phone.message ? 'warn' : playing ? 'ok' : 'mut');
+  badge.title = phone.message;
+  $('#pintitle').title = $('#pintitle').textContent;
+  $('#pinsound').textContent = phone.message || (phone.preparing ? '正在准备自由排…' : f
+    ? (f.gapping ? '段间停顿' : '第 ' + (f.lap + 1) + ' 轮') + ' · 剩 ' + fmt(f.left)
+    : '跟随系统音频输出');
+  $('#pinout').textContent = '蓝牙音箱在系统中选择';
+  $('#bPlay').textContent = playing ? '❚❚' : '▶';
+  $('#bPlay').disabled = !!phone.preparing || (!phone.item && !S.items.length);
+  $('#bBack').style.opacity = phone.item ? 1 : .4;
+  renderVol(p);
+  if (phone.hardwareVolume) {
+    $('#vol').disabled = true; $('#volKind').textContent = '手机音量键';
+    $('#volKind').title = '用手机的音量键调整蓝牙媒体音量';
+  } else { $('#volKind').textContent = '播放音量 ' + $('#vol').value; $('#volKind').title = '调整本页播放音量'; }
+  $('#bRestHold').classList.add('hide');
+  const sig = [PHONE_ID, p.currentItem, p.state, a?.ended].join('|');
+  if (S.itemSig !== sig) { S.itemSig = sig; renderItems(); }
+  renderPadProgress();
+  renderFab(f);
+  if (phone.preparing) {
+    const fab = $('#fab');
+    fab.querySelector('.fl').textContent = '取消准备';
+    fab.querySelector('.fs').textContent = '正在准备自由排';
+    fab.onclick = () => { clearPhone(); renderNow(); };
+  }
+  if (S.tab === 'now') renderFreeQueue(f);
+}
+
+/* 输出是一个原生媒体文件。相同素材、停顿和整轮复用 Blob，不按播放总时长分配 PCM 数组。 */
+function repeatPCM(blob, size) {
+  if (!size) return new Blob();
+  if (!blob.size) throw new Error('素材没有可播放的音频');
+  const parts = [], remainder = size % blob.size;
+  for (let count = Math.floor(size / blob.size), block = blob; count; count = Math.floor(count / 2)) {
+    if (count % 2) parts.push(block);
+    if (count > 1) block = new Blob([block, block]);
+  }
+  if (remainder) parts.push(blob.slice(0, remainder));
+  return new Blob(parts);
+}
+async function preparePhoneQueue(list, minutes, order, signal) {
+  // 到 12 小时的双声道清单也能用标准 RIFF 长度。解码器统一采样率。
+  const sr = (minutes > 360 || (!minutes && list.reduce((s, it) => s + it.duration, 0) > 21600)) ? 22050 : 44100;
+  const decoder = new OfflineAudioContext(2, 1, sr);
+  const decoded = new Map(), parts = [];
+  const silence = new Blob([new Uint8Array(sr * 4)]);
+  let frames = 0;
+  for (const row of list) {
+    signal.throwIfAborted();
+    let pcm = decoded.get(row.id);
+    if (!pcm) {
+      const it = S.items.find(x => x.id === row.id);
+      if (!it?.file) throw new Error('素材已移出共享库');
+      const response = await fetch(sharedURL(it), {signal});
+      if (!response.ok) throw new Error('读取「' + it.name + '」失败');
+      const audio = await decoder.decodeAudioData(await response.arrayBuffer());
+      signal.throwIfAborted();
+      const left = audio.getChannelData(0), right = audio.getChannelData(Math.min(1, audio.numberOfChannels - 1));
+      const chunks = [];
+      for (let pos = 0; pos < left.length; pos += sr * 4) {
+        const n = Math.min(sr * 4, left.length - pos), samples = new Int16Array(n * 2);
+        for (let i = 0; i < n; i++) {
+          samples[2*i] = Math.round(Math.max(-1, Math.min(1, left[pos+i])) * 32767);
+          samples[2*i+1] = Math.round(Math.max(-1, Math.min(1, right[pos+i])) * 32767);
+        }
+        chunks.push(new Blob([samples]));
+      }
+      pcm = new Blob(chunks); decoded.set(row.id, pcm);
+    }
+    const gap = Math.max(0, Math.round((row.duration - fpPlay(row)) * sr));
+    row.play = pcm.size / (sr * 4);
+    row.duration = row.play + gap / sr;
+    frames += pcm.size / 4 + gap;
+    parts.push(pcm, repeatPCM(silence, gap * 4));
+  }
+  if (!frames) throw new Error('素材没有可播放的音频');
+  const totalFrames = minutes ? Math.round(minutes * 60 * sr) : frames;
+  if (totalFrames * 4 > 0xffffffff - 36) throw new Error('单轮过长，请设置播放时长');
+  const data = repeatPCM(new Blob(parts), totalFrames * 4);
+  return { data, sr, total: totalFrames / sr, list, span: frames / sr,
+    laps: (list[list.length - 1].lap || 0) + 1, order };
+}
+function mountPhoneQueue(q, position = 0, autoplay = true) {
+  const oldURL = phone.url;
+  const file = new Blob([wavHeader(q.data.size, q.sr, 2), q.data], {type:'audio/wav'});
+  phone.url = URL.createObjectURL(file);
+  phone.queue = q; phone.item = {id:'@queue', name:'自由排', duration:q.total};
+  const a = phoneAudio();
+  a.src = phone.url;
+  if (position) a.currentTime = position;
+  if (oldURL) URL.revokeObjectURL(oldURL);
+  if (autoplay) resumePhone();
+  renderNow();
+}
+async function startPhoneQueue(list) {
+  clearPhone();
+  const job = phone.preparing = new AbortController();
+  $('#mFree').classList.add('hide'); renderNow();
+  try {
+    const queue = await preparePhoneQueue(list, FP.mins, FP.order, job.signal);
+    if (phone.preparing !== job) return;
+    phone.preparing = null;
+    mountPhoneQueue(queue);
+  } catch (e) {
+    if (phone.preparing !== job) return;
+    phone.preparing = null; phone.message = e.message || '无法准备自由排'; renderNow();
+  }
+}
+function endPhoneQueue(after) {
+  $('#mEnd').classList.add('hide');
+  const f = phoneFree(), q = phone.queue;
+  if (!q) return;
+  if (after && f && !f.gapping) {
+    const frames = Math.round(Math.min(q.total, f.elapsed + f.play - f.offset) * q.sr);
+    mountPhoneQueue({...q, total: frames / q.sr, data: q.data.slice(0, frames * 4)}, f.elapsed, !phone.audio.paused);
+  } else { clearPhone(); renderNow(); }
+}
 
 /* ---------- 登录 ---------- */
 function showLogin(msg) {
@@ -1749,6 +1989,7 @@ async function ensureAuth(force) {
  * 等于让人去输一个根本没错的密码。 */
 function onAuthErr(e) { if (e && e.status === 401) authGone(); }
 function authGone(msg) {
+  clearPhone(); S.sharedLoad = null; S.sharedStatus = ''; S.shared = []; if (onPhone()) S.items = [];
   S.token = ''; localStorage.removeItem('ssToken');
   if (S.es) { S.es.close(); S.es = null; }
   showLogin(msg || '登录过期，重新登录一次');
@@ -1773,11 +2014,12 @@ async function loadPlayers() {
   const r = await api('/api/collections/ss_players/records?perPage=50&sort=created');
   S.players = r.items || [];
   sortPlayers();
-  if (!S.players.find(p => p.id === S.sel)) {
+  if (!onPhone() && !S.players.find(p => p.id === S.sel)) {
     // 上次选的那台 > 第一台在线的 > 第一台。按名字排，离线几个月的老机器常排在
     // 最前面 —— 一打开就选中一台连不上的，点什么都放不出来。
     const last = S.players.find(p => p.id === localStorage.ssSel);
-    S.sel = (last || S.players.find(isLive) || S.players[0] || {}).id || null;
+    S.sel = localStorage.ssSel === PHONE_ID ? PHONE_ID : (last || S.players.find(isLive) || S.players[0])?.id || PHONE_ID;
+    syncPhoneMode();
   }
   notePos(current());
   renderChips(); renderNow();
@@ -1804,9 +2046,19 @@ function renderChips() {
     const note = p.id === S.sel ? '✎' : waking ? '连接中' : live ? '' : '离线';
     b.innerHTML = `<i class="cdot"></i><span class="cname">${esc(deviceName(p))}</span>` +
                   (note ? `<span class="cnote">${note}</span>` : '');
+    b.setAttribute('aria-pressed', String(p.id === S.sel));
     b.title = `${p.name || ''} · v${p.appVersion || '?'}`;
     b.onclick = () => p.id === S.sel ? openDevSheet(p) : select(p.id);
     box.appendChild(b);
+  }
+  if (S.token) {
+    const b = document.createElement('button');
+    b.className = 'chip' + (onPhone() ? ' sel' : '');
+    b.innerHTML = '<span class="cname phone-device-name">这台手机</span><span class="cname desktop-device-name">本机播放</span>';
+    b.setAttribute('aria-pressed', String(onPhone()));
+    b.title = '使用本机系统选择的音箱或耳机';
+    b.onclick = () => select(PHONE_ID);
+    box.prepend(b);
   }
   box.appendChild(acctChip());
 }
@@ -1830,12 +2082,23 @@ const acctName = () => {
   return !n ? '账号' : n.length > 10 ? n.slice(0, 10) + '…' : n;
 };
 
+function syncPhoneMode() {
+  document.body.classList.toggle('phone-mode', onPhone());
+  if (onPhone()) { phoneAudio(); S.itemTab = 'local'; S.items = S.shared; }
+}
+
 function select(id) {
   if (S.sel === id) return;
-  closeItemMenu();
+  closeItemMenu(); stopAudition();
+  if (onPhone()) clearPhone();
+  clearTimeout(S.volPending); S.volHeld = false; releaseSeek();
+  S.watch = null; S.cmd = 'idle';
+  clearTimeout(S.cmdTimer); clearTimeout(S.watchTimer); clearTimeout(S.failTimer); clearTimeout(S.doneTimer);
+  FP.pick = [];
   $('#itemScroll').scrollTop = 0; setPin(false);
   S.sel = id; localStorage.ssSel = id; S.items = []; S.scheds = []; S.runs = []; S.selItem = null;
-  S.openRow = null; S.pos = null;
+  S.openRow = null; S.pos = null; S.itemSig = null;
+  syncPhoneMode();
   renderChips(); renderNow(); renderItems(); renderRules(); renderLog();
   loadItems(); loadScheds();
 }
@@ -1922,6 +2185,7 @@ async function setLabel(label) {
 const METER = ['▁', '▂', '▃', '▄', '▅', '▆', '▇'];
 function renderNow() {
   const p = current();
+  if (onPhone()) return renderPhone(p);
   renderBars();
   const free = liveFree();
   const title = $('#pintitle'), sub = $('#pinsub'), evi = $('#evi');
@@ -2062,6 +2326,10 @@ $('#vol').oninput = () => {
 };
 $('#vol').onchange = () => {
   const v = +$('#vol').value / 100;
+  if (onPhone()) {
+    S.volHeld = false; phoneAudio().volume = v; phone.volume = phone.audio.volume;
+    renderNow(); return;
+  }
   clearTimeout(S.volPending);
   S.volPending = setTimeout(() => { S.volHeld = false; cmd('volume', { volume: v }); }, 250);
 };
@@ -2120,6 +2388,7 @@ $('#seek').onchange = () => {
   const { p, pos } = seekTarget();
   releaseSeek();
   if (!p) return;
+  if (onPhone()) { if (phone.item) phone.audio.currentTime = pos; renderNow(); return; }
   S.seek = { id: p.id, updated: p.updated, pos, at: Date.now() };
   cmd('seek', { position: pos });
   renderNow();
@@ -2191,6 +2460,10 @@ $('#outCancel').onclick = () => $('#mOut').classList.add('hide');
 
 /* ---------- 传输键 ---------- */
 $('#bPlay').onclick = () => {
+  if (onPhone()) {
+    if (!phone.item) return S.items[0] && play(S.items[0]);
+    return phone.audio.paused ? resumePhone() : phone.audio.pause();
+  }
   const p = current();
   if (p && p.state === 'playing') return cmd('pause');
   if (p && p.currentItem) {
@@ -2207,7 +2480,9 @@ $('#bBack').onclick = () => {
   const p = current(); if (!p || p.state === 'idle') return;
   // 从**屏幕上显示的位置**往回退，不是从最后一次上报——否则实际退的是 15 秒
   // 加上这条记录已经播了多久。
-  cmd('seek', { position: Math.max(0, shownPosition(p, p.duration || 0) - 15) });
+  const position = Math.max(0, shownPosition(p, p.duration || 0) - 15);
+  if (onPhone()) phone.audio.currentTime = position;
+  else cmd('seek', { position });
 };
 
 function fail(msg) {
@@ -2220,9 +2495,11 @@ function fail(msg) {
 
 /* ---------- 成品清单（A2）---------- */
 async function loadItems() {
-  if (!S.sel) return;
+  if (!S.sel || onPhone()) return;
+  const target = S.sel;
   const r = await api('/api/collections/ss_items/records?perPage=200&sort=-created&filter=' +
                       encodeURIComponent(`player='${S.sel}'`));
+  if (target !== S.sel) return;
   S.items = r.items || [];
   renderItems();
 }
@@ -2324,7 +2601,7 @@ function renderCats() {
 function renderItems() {
   renderCats();
   $$('#itemTabs button').forEach(b => b.classList.toggle('on', b.dataset.t === S.itemTab));
-  $('#itemTabs button[data-t=local]').textContent = '本机 ' + S.items.length;
+  $('#itemTabs button[data-t=local]').textContent = (onPhone() ? '共享素材 ' : '本机 ') + S.items.length;
   $('#itemTabs button[data-t=shared]').textContent = '共享 ' + S.shared.length;
   const many = (S.itemTab === 'local' ? S.items : S.shared).length > 12;
   // 本机栏的搜索收进分类条最前面那颗放大镜：打击垫要的是一屏多放几块，
@@ -2354,6 +2631,14 @@ function renderItems() {
 
   const box = $('#itemList'), p = current();
   if (!S.items.length) {
+    if (onPhone()) {
+      const status = S.sharedStatus;
+      box.innerHTML = '<div class="empty"><div class="h">' +
+        (status === 'ready' ? '共享库还没有素材' : status === 'error' ? '共享素材加载失败' : '正在加载共享素材…') +
+        '</div>' + (status === 'ready' ? '<div>选一台 Mac，在素材的「⋯」里点「上传到共享」</div>'
+        : status === 'error' ? '<button class="mini" onclick="loadShared()">重试</button>' : '') + '</div>';
+      return;
+    }
     box.innerHTML = `<div class="empty"><div class="h">这台机器上还没有素材</div>
       <div style="display:flex;gap:9px"><button class="btn" style="width:auto;padding:0 18px;height:44px"
         onclick="openFetch()">下载音频</button>
@@ -2431,8 +2716,10 @@ function bindPads(grid) {
 function renderPadProgress() {
   const f = $('#itemList .pd.live .pfill'), p = current();
   if (!f || !p) return;
-  const d = p.duration || 0;
-  f.style.width = d > 0 ? Math.min(100, shownPosition(p, d) / d * 100) + '%' : '0';
+  const free = onPhone() && phoneFree();
+  const d = free ? free.play : p.duration || 0;
+  const pos = free ? free.offset : shownPosition(p, d);
+  f.style.width = d > 0 ? Math.min(100, pos / d * 100) + '%' : '0';
 }
 
 function openItemMenu(it) {
@@ -2442,6 +2729,13 @@ function openItemMenu(it) {
   $('#itemMenuName').textContent = it.name;
   $('#itemMenuMeta').textContent = `${dur(it.duration)} · ${size(it.fileSize)}`;
   const [bAudition, bFav, bRen, bShare, bDel, bPurge] = $$('#itemMenuBtns button');
+  if (onPhone()) {
+    bFav.textContent = favOn(it.id) ? '取消收藏' : '收藏';
+    bFav.onclick = () => { setFav(it.id, !favOn(it.id)); closeItemMenu(); renderItems(); };
+    bRen.disabled = false; bRen.textContent = '管理共享素材';
+    bRen.onclick = () => { closeItemMenu(); sharedMenu(it); };
+    $('#mItem').classList.remove('hide'); return;
+  }
   const supported = atLeast(p?.appVersion, AUDITION_VERSION);
   const online = isLive(p) || isWaking(p);
   bAudition.disabled = !supported || !online;
@@ -2485,6 +2779,7 @@ function renameItem(it) {
    等服务端确认再变色，中间那一秒屏幕上什么都没发生。 */
 const play = it => {
   markRecent(it.id);
+  if (onPhone()) return phonePlay(it);
   S.selItem = it.id; S.openRow = null;
   renderItems();
   cmd('play', { localPath: it.localPath, name: it.name, itemId: it.id });
@@ -2499,9 +2794,17 @@ $('#q').oninput = e => { S.q = e.target.value; renderItems(); };
 
 /* ---------- 共享库（A2）---------- */
 async function loadShared() {
-  const r = await api('/api/collections/ss_shared/records?perPage=200&sort=-created');
-  S.shared = r.items || [];
-  if (S.itemTab === 'shared') renderItems();
+  const request = S.sharedLoad = {};
+  try {
+    const r = await api('/api/collections/ss_shared/records?perPage=200&sort=-created');
+    if (S.sharedLoad !== request) return;
+    S.shared = r.items || []; S.sharedStatus = 'ready';
+  } catch (e) {
+    if (S.sharedLoad !== request) return;
+    S.sharedStatus = 'error'; onAuthErr(e);
+  }
+  if (onPhone()) { S.items = S.shared; renderItems(); renderNow(); }
+  else if (S.itemTab === 'shared') renderItems();
 }
 const sharedURL = it => `${S.url}/api/files/ss_shared/${it.id}/${it.file}`;
 const localMatch = it => S.items.find(x => x.meta && x.meta.sha256 === it.sha256) ||
@@ -2789,6 +3092,7 @@ function speakCount() {
 }
 /* 存下来会发生什么，说在按下之前。 */
 function speakSaveNote() {
+  if (onPhone()) return '存入共享素材';
   const p = current();
   if (!speakPullable()) {
     const why = !p ? '没有设备' : !isLive(p) ? deviceName(p) + ' 不在线'
@@ -2800,7 +3104,7 @@ function speakSaveNote() {
 /* 能不能顺手下到那台 Mac：要有设备、在线、而且认得 pull。 */
 const speakPullable = () => {
   const p = current();
-  return !!(S.speakPull && p && isLive(p) && canShare(p));
+  return !!(!onPhone() && S.speakPull && p && isLive(p) && canShare(p));
 };
 /* 🔴 标签直接写在文本里就生效，Mac 端一行没改 —— 我们本来就把整段文字原样
    传给 fish。官方文档：S2 这代认方括号，可以放在文本**任意位置**，而且
@@ -3508,19 +3812,23 @@ function forgeSteps(kind, seed, g) {
 }
 
 /* 16-bit 单声道 WAV。一两秒的东西没有体积问题，无损意味着反复散布不会叠加编码代数。 */
-function wavBlob(samples, sr) {
-  const n = samples.length, buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
+function wavHeader(bytes, sr, channels) {
+  const buf = new ArrayBuffer(44), v = new DataView(buf);
   const tag = (o, str) => { for (let i = 0; i < str.length; i++) v.setUint8(o + i, str.charCodeAt(i)); };
-  tag(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); tag(8, 'WAVE');
-  tag(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
-  v.setUint32(24, sr, true); v.setUint32(28, sr * 2, true);
-  v.setUint16(32, 2, true); v.setUint16(34, 16, true);
-  tag(36, 'data'); v.setUint32(40, n * 2, true);
+  tag(0, 'RIFF'); v.setUint32(4, 36 + bytes, true); tag(8, 'WAVE');
+  tag(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, channels, true);
+  v.setUint32(24, sr, true); v.setUint32(28, sr * channels * 2, true);
+  v.setUint16(32, channels * 2, true); v.setUint16(34, 16, true);
+  tag(36, 'data'); v.setUint32(40, bytes, true);
+  return buf;
+}
+function wavBlob(samples, sr) {
+  const n = samples.length, buf = new ArrayBuffer(n * 2), v = new DataView(buf);
   for (let i = 0; i < n; i++) {
     const x = Math.max(-1, Math.min(1, samples[i]));
-    v.setInt16(44 + i * 2, Math.round(x * 32767), true);
+    v.setInt16(i * 2, Math.round(x * 32767), true);
   }
-  return new Blob([buf], { type: 'audio/wav' });
+  return new Blob([wavHeader(buf.byteLength, sr, 1), buf], { type: 'audio/wav' });
 }
 
 const forgeFileName = t => `${t.kind.name} ${Math.round(t.f0)}Hz`;
@@ -3689,6 +3997,7 @@ function renderForge() {
 
 /* 存下来会发生什么，说在按下之前 —— 和生成语音同一条。 */
 function forgeSaveNote() {
+  if (onPhone()) return '存入共享素材';
   const p = current();
   if (!forgePullable()) {
     const why = !p ? '没有设备' : !isLive(p) ? deviceName(p) + ' 不在线'
@@ -3699,7 +4008,7 @@ function forgeSaveNote() {
 }
 const forgePullable = () => {
   const p = current();
-  return !!(S.forgePull && p && isLive(p) && canShare(p));
+  return !!(!onPhone() && S.forgePull && p && isLive(p) && canShare(p));
 };
 
 /* 波形：桶内取峰值画一根竖线，和 Mac 上那份同一个做法。 */
@@ -3943,7 +4252,7 @@ const minsLabel = () => FP.mins ? (FP.mins % 60 ? FP.mins + ' 分钟' : FP.mins 
 /* 0.41.0 之前的 Mac 过了零点就停：跨过去那部分不会播，这话必须在按下之前说。
    新版本跨零点照常播，不提醒。 */
 function crossesMidnight(sec) {
-  if (crossesDay(current())) return false;
+  if (onPhone() || crossesDay(current())) return false;
   const p = cnParts(new Date());
   return p.minutes * 60 + sec > 86400;
 }
@@ -4056,6 +4365,7 @@ $$('#fpMins button').forEach(b => b.onclick = () => {
 async function fpWrite(enabled) {
   const items = fpExpand();
   if (!items.length || fpOverflow()) return;
+  if (onPhone()) return enabled && startPhoneQueue(items);
   // 🔴 写下去的是**掷出来的这一份**，不是期望值：不限时的时长、gapSeconds 存的
   // 「一轮多长」都得跟真实的 items 对得上，否则控制端算的轮次会跟着漂。
   const laps = Math.max(1, Math.round(items.length / Math.max(1, fpCount())));
@@ -4145,6 +4455,7 @@ function openEnd(free) {
 }
 $('#endKeep').onclick = () => $('#mEnd').classList.add('hide');
 $('#endNow').onclick = async () => {
+  if (onPhone()) return endPhoneQueue(false);
   await api(`/api/collections/ss_schedules/records/${S.endMode.rule.id}`,
             { method: 'PATCH', body: JSON.stringify({ enabled: false }) });
   $('#mEnd').classList.add('hide'); loadScheds();
@@ -4152,6 +4463,7 @@ $('#endNow').onclick = async () => {
 /* 「播完这一条再停」= 把这一次的时长改成「到本条结束为止」。
    Mac 端每 0.5 秒按新规则重算，所以这就是它要的全部。 */
 $('#endAfter').onclick = async () => {
+  if (onPhone()) return endPhoneQueue(true);
   const f = S.endMode, rest = Math.max(0, f.play - f.offset);
   await api(`/api/collections/ss_schedules/records/${f.rule.id}`,
             { method: 'PATCH', body: JSON.stringify({ playSeconds: Math.ceil(f.elapsed + rest) }) });
@@ -4162,12 +4474,14 @@ $('#endAfter').onclick = async () => {
  * 定时（A5）
  * ============================================================ */
 async function loadScheds() {
-  if (!S.sel) return;
+  if (!S.sel || onPhone()) return;
+  const target = S.sel;
   const who = encodeURIComponent(`player='${S.sel}'`);
   const [a, b] = await Promise.all([
     api('/api/collections/ss_schedules/records?perPage=100&sort=-created&filter=' + who),
     api('/api/collections/ss_runs/records?perPage=200&sort=-created&filter=' + who).catch(() => ({ items: [] })),
   ]);
+  if (S.sel !== target) return;
   S.scheds = a.items || []; S.runs = b.items || [];
   renderRules(); renderLog(); renderNow();
 }
@@ -4194,6 +4508,11 @@ function freeGapRange(s) {
 const ruleTitle = s => isFree(s) ? '自由排 · ' + ruleHead(s) : (ruleContent(s) || ruleHead(s));
 
 function renderRules() {
+  if (onPhone()) {
+    $('#schedSub').textContent = '这台手机';
+    $('#ruleList').innerHTML = '<div class="empty"><div class="h">选择远程设备管理定时</div></div>';
+    return;
+  }
   const box = $('#ruleList'), p = current();
   const list = S.scheds;
   const on = list.filter(s => s.enabled);
@@ -4545,6 +4864,11 @@ function renderPick() {
  * 日志（A6）：只有定时执行 —— 手动点播不写 ss_runs
  * ============================================================ */
 function renderLog() {
+  if (onPhone()) {
+    $('#logFilter').replaceChildren();
+    $('#logList').innerHTML = '<div class="empty"><div class="h">选择远程设备查看定时日志</div></div>';
+    return;
+  }
   const box = $('#logList'), bar = $('#logFilter'), p = current();
   const named = S.scheds;
   bar.classList.toggle('hide', named.length < 3);

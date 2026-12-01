@@ -1,7 +1,7 @@
 {
   "name": "声拼 · 控制台",
   "short_name": "声拼",
-  "description": "远程控制 Mac 上的声拼播放",
+  "description": "遥控 Mac 或在手机上播放声拼素材与自由排",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
