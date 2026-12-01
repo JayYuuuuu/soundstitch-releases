@@ -751,6 +751,10 @@ body.phone-mode #pinout {cursor:default}
       <div class="seg wide" id="speakSpeed"></div>
       <!-- 🔴 试听在**这台设备**上响，音频还在浏览器手里，谁的盘上都没有。
            关掉弹窗它就没了 —— 这正是「只是想试试」该有的结局。 -->
+      <label class="hide" id="voiceOutputRow" style="display:grid;gap:5px">
+        <span class="lab">语音试听输出</span>
+        <select class="linput" id="voiceOutput" aria-label="语音试听输出"><option value="">请选择内置扬声器</option></select>
+      </label>
       <div class="list hide" id="speakTry">
         <div class="row">
           <div class="ico" id="speakIco"></div>
@@ -1989,6 +1993,8 @@ async function ensureAuth(force) {
  * 等于让人去输一个根本没错的密码。 */
 function onAuthErr(e) { if (e && e.status === 401) authGone(); }
 function authGone(msg) {
+  dropTake(); $('#mSpeak').classList.add('hide');
+  knownVoiceSpeaker = ''; ++outputScan;
   clearPhone(); S.sharedLoad = null; S.sharedStatus = ''; S.shared = []; if (onPhone()) S.items = [];
   S.token = ''; localStorage.removeItem('ssToken');
   if (S.es) { S.es.close(); S.es = null; }
@@ -2090,6 +2096,7 @@ function syncPhoneMode() {
 function select(id) {
   if (S.sel === id) return;
   closeItemMenu(); stopAudition();
+  if (!$('#mSpeak').classList.contains('hide')) { dropTake(); $('#mSpeak').classList.add('hide'); }
   if (onPhone()) clearPhone();
   clearTimeout(S.volPending); S.volHeld = false; releaseSeek();
   S.watch = null; S.cmd = 'idle';
@@ -3034,6 +3041,8 @@ async function openSpeak() {
   select.replaceChildren(new Option('正在载入音色…'));
   const loading = S.speakVoiceLoad = loadSpeakVoices();
   speakCount();
+  $('#voiceOutputRow').classList.toggle('hide', !onPhone());
+  if (onPhone()) { voiceOutput.value = ''; loadVoiceOutputs(); }
   $('#mSpeak').classList.remove('hide');
   setTimeout(() => $('#speakText').focus(), 60);
   const { voices, presetsMissing } = await loading;
@@ -3501,6 +3510,101 @@ function dropTake() {
   $('#speakPullRow').classList.add('hide');
   $('#speakIco').textContent = '';
 }
+/* 语音小样单独绑定输出。空 ID 和 default 都会跟着蓝牙走。 */
+const voiceOutput = $('#voiceOutput');
+const OUTPUT_PICK = '@pick', OUTPUT_REVEAL = '@reveal';
+let knownVoiceSpeaker = '', outputScan = 0;
+const concreteSpeaker = d => d.kind === 'audiooutput' && d.deviceId &&
+  !['default', 'communications'].includes(d.deviceId) &&
+  !/bluetooth|airpods|headphones?|headset|earpiece|蓝牙|藍牙|耳机|耳機|听筒|聽筒/i.test(d.label) &&
+  !/^(default|communications|系统默认|默认|通訊|通讯)(?:\s|[-：:]|$)/i.test(d.label);
+const namedBuiltin = d => /^(?:(?:iphone|ipad|phone|built[- ]in|internal) speakers?|(?:iphone|ipad|手机|本机|內建|内建|内置)\s*(?:扬声器|揚聲器|喇叭))$/i.test(d.label.trim());
+function voiceOutputId() {
+  return voiceOutput.selectedOptions[0]?.dataset.output === 'yes' ? voiceOutput.value : '';
+}
+function fillVoiceOutputs(devices, picked) {
+  const media = navigator.mediaDevices;
+  const outputs = devices.filter(concreteSpeaker).filter(d => d.label || d.deviceId === picked);
+  const options = outputs.map(d => {
+    const option = new Option(d.label || '已选扬声器', d.deviceId);
+    option.dataset.output = 'yes';
+    return option;
+  });
+  const canBind = typeof HTMLMediaElement.prototype.setSinkId === 'function';
+  const canPick = canBind && !!media?.selectAudioOutput;
+  const canReveal = canBind && !!media?.getUserMedia && !canPick && !outputs.length;
+  voiceOutput.replaceChildren(new Option(options.length || canPick || canReveal ? '请选择内置扬声器' : '浏览器未提供独立输出', ''), ...options);
+  if (canPick) voiceOutput.add(new Option('从系统选择内置扬声器…', OUTPUT_PICK));
+  else if (canReveal) voiceOutput.add(new Option('识别设备（需麦克风权限）…', OUTPUT_REVEAL));
+  voiceOutput.disabled = !canBind || !(options.length || canPick || canReveal);
+  const match = outputs.filter(namedBuiltin);
+  voiceOutput.value = outputs.some(d => d.deviceId === picked) ? picked : match.length === 1 ? match[0].deviceId : '';
+}
+async function loadVoiceOutputs() {
+  const scan = ++outputScan;
+  const media = navigator.mediaDevices;
+  let devices = [];
+  try {
+    if (media?.enumerateDevices && typeof HTMLMediaElement.prototype.setSinkId === 'function') devices = await media.enumerateDevices();
+  } catch {}
+  if (scan === outputScan) { fillVoiceOutputs(devices, knownVoiceSpeaker); if (S.spk) renderTake(); }
+}
+function voiceHint(message) {
+  $('#speakErr').textContent = message;
+  $('#speakErr').classList.remove('hide');
+}
+voiceOutput.onchange = async () => {
+  const scan = ++outputScan, choice = voiceOutput.value, s = S.spk;
+  s?.audio.pause();
+  $('#speakErr').classList.add('hide');
+  knownVoiceSpeaker = voiceOutputId();
+  if (![OUTPUT_PICK, OUTPUT_REVEAL].includes(choice)) { renderTake(); return; }
+  voiceOutput.value = ''; voiceOutput.disabled = true;
+  const media = navigator.mediaDevices;
+  try {
+    let devices, selected;
+    if (choice === OUTPUT_PICK) {
+      selected = await media.selectAudioOutput();
+      if (!concreteSpeaker(selected)) throw Error();
+      devices = [selected];
+    } else {
+      const stream = await media.getUserMedia({audio:true});
+      try { devices = await media.enumerateDevices(); }
+      finally { stream.getTracks().forEach(t => t.stop()); }
+    }
+    if (scan !== outputScan || !onPhone()) return;
+    knownVoiceSpeaker = selected?.deviceId || '';
+    fillVoiceOutputs(devices, knownVoiceSpeaker);
+    if (!voiceOutputId()) voiceHint('请选择手机内置扬声器，未选前试听保持静音');
+  } catch {
+    if (scan !== outputScan || !onPhone()) return;
+    await loadVoiceOutputs();
+    if (s && s === S.spk) voiceHint('未选定内置扬声器，小样已保留');
+  }
+  renderTake();
+};
+async function playVoicePreview(s, manual) {
+  const local = onPhone(), id = local ? voiceOutputId() : '', scan = outputScan;
+  if (local && !id) {
+    if (manual) voiceHint('浏览器尚未提供已选的内置扬声器，可直接存下这段语音');
+    return;
+  }
+  try {
+    if (local) {
+      await s.audio.setSinkId(id);
+      if (S.spk !== s || !onPhone() || scan !== outputScan || id !== voiceOutputId()) return;
+      if (s.audio.sinkId !== id) throw Error();
+    }
+    if (s !== S.spk) return;
+    await s.audio.play();
+    if (s === S.spk) renderTake();
+  } catch (e) {
+    if (s !== S.spk) return;
+    s.audio.pause();
+    if (manual || local) voiceHint(e.name === 'NotAllowedError' ? '播放未获允许，可点「试听」重试' : '试听输出不可用，请重新选择扬声器');
+  }
+}
+
 function renderTake() {
   const s = S.spk;
   $('#speakTry').classList.toggle('hide', !s);
@@ -3513,6 +3617,10 @@ function renderTake() {
     ? `在这台设备上播放 ${fmt(s.audio.currentTime)} / ${dur(s.dur)}`
     : `${dur(s.dur)} · 在这台设备上试听`;
   $('#bSpeakPlay').textContent = playing ? '停' : '试听';
+  $('#bSpeakPlay').disabled = onPhone() && !voiceOutputId();
+  if (onPhone()) $('#speakSub').textContent = playing
+    ? '扬声器试听 · ' + fmt(s.audio.currentTime)
+    : dur(s.dur) + (voiceOutputId() ? ' · 扬声器试听' : ' · 未选扬声器，保持静音');
   const p = current();
   $('#speakPullLab').textContent = p ? `同时下到 ${shortName(deviceName(p))}` : '同时下到 —（没有设备）';
   $('#speakPullSw').classList.toggle('on', S.speakPull && !!p);
@@ -3543,13 +3651,14 @@ async function speakGenerate() {
     if (request.signal.aborted) { URL.revokeObjectURL(url); return; }
     S.spk = { blob, url, audio, dur: isFinite(d) ? d : 0, text, take, voiceName };
     audio.onended = renderTake;
-    audio.ontimeupdate = () => { if (S.spk?.audio !== audio) return; $('#speakSub').textContent =
-      `在这台设备上播放 ${fmt(audio.currentTime)} / ${dur(S.spk.dur)}`; };
+    audio.onpause = () => { if (S.spk?.audio === audio) renderTake(); };
+    audio.ontimeupdate = () => { if (S.spk?.audio !== audio || audio.paused) return; $('#speakSub').textContent =
+      (onPhone() ? '扬声器试听 ' : '在这台设备上播放 ') + fmt(audio.currentTime) + ' / ' + dur(S.spk.dur); };
     S.spkBusy = false;
     renderTake();
     // 掷完自动播：这个循环是「打一句、听、再来一版」，中间插一个「按播放」
     // 就把骰子和答案隔开了。iOS 会拦下自动播放，拦了就静静停在「试听」。
-    audio.play().then(renderTake).catch(() => {});
+    playVoicePreview(S.spk, false);
   } catch (e) {
     if (request.signal.aborted) return;
     S.spkBusy = false;
@@ -3578,7 +3687,7 @@ async function speakSave() {
     if (speakPullable()) cmd('pull', { itemId: rec.id });
     dropTake();
     $('#mSpeak').classList.add('hide');
-    switchItemTab('shared');
+    switchItemTab(onPhone() ? 'local' : 'shared');
     loadShared().then(renderItems).catch(() => {});
   } catch (e) {
     S.spkBusy = false;
@@ -3619,10 +3728,7 @@ $('#speakText').oninput = () => {
 };
 $('#bSpeakPlay').onclick = () => {
   const s = S.spk; if (!s) return;
-  if (s.audio.paused) s.audio.play().then(renderTake).catch(() => {
-    $('#speakErr').textContent = '浏览器拦下了播放，再点一次「试听」';
-    $('#speakErr').classList.remove('hide');
-  });
+  if (s.audio.paused) playVoicePreview(s, true);
   else { s.audio.pause(); }
   renderTake();
 };
