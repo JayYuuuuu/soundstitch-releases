@@ -16,28 +16,38 @@
 <style>
 /* 令牌来自设计稿 A10「组件规格 · 实现事实源」。改样式先改这里，别在选择器里写死值。 */
 :root{
-  --accent:#0A6CFF; --ok:#34C759; --warn:#FF9F0A; --bad:#FF3B30; --once:#AF52DE;
-  --okText:#248A3D; --warnText:#8F5700; --badText:#B3000C; --accText:#0A4FA3;
-  --bg:#F2F2F7; --card:#FFF; --card2:#EDEDF2;
-  --t1:#1D1D1F; --t2:#6E6E73; --t3:#8A8A8E;
-  --line:rgba(60,60,67,.14); --line2:rgba(60,60,67,.2); --fill:rgba(118,118,128,.12);
+  --accent:#1A5CFF; --ok:#16A34A; --warn:#F59E0B; --bad:#EF4444; --once:#9333EA;
+  --okText:#15803D; --warnText:#B45309; --badText:#DC2626; --accText:#1D4ED8;
+  --bg:#F4F5F7; --card:#FFFFFF; --card2:#ECEEF2;
+  --ink-sel:#14171F;
+  --deck:#14171F; --deck2:#1D2230; --deck-line:rgba(255,255,255,.10);
+  --deck-t1:#F8FAFC; --deck-t2:#94A3B8; --deck-t3:#64748B; --deck-fill:rgba(255,255,255,.12);
+  --deck-ok:#34D399; --deck-warn:#FBBF24; --deck-bad:#F87171;
+  --t1:#111827; --t2:#525866; --t3:#7B8291;
+  --line:rgba(15,23,42,.09); --line2:rgba(15,23,42,.15); --fill:rgba(15,23,42,.06);
   --tint:.14;              /* 徽标底色透明度 */
-  --barbg:rgba(242,242,247,.94); --pinbg:rgba(255,255,255,.86);
-  --shadow:0 1px 3px rgba(0,0,0,.07);
+  --barbg:rgba(244,245,247,.92); --pinbg:rgba(20,23,31,.94);
+  --shadow:0 1px 2px rgba(15,23,42,.05),0 6px 20px rgba(15,23,42,.06);
+  --deck-shadow:0 10px 28px rgba(15,23,42,.18),0 2px 6px rgba(15,23,42,.10);
   --mono:ui-monospace,'SF Mono',Menlo,monospace;
   /* 动效令牌（总规范「交互动画」五档）：微 120 / 快 180 / 标准 280，起步快收尾稳 */
-  --mo1:120ms; --mo2:180ms; --mo3:280ms; --ease:cubic-bezier(.2,0,0,1);
+  --mo1:120ms; --mo2:180ms; --mo3:280ms; --ease:cubic-bezier(.2,0,0,1); --spring:cubic-bezier(.22,1,.36,1);
 }
 @media (prefers-color-scheme:dark){
   :root{
-    --accent:#0A84FF; --ok:#30D158; --bad:#FF453A;
-    --okText:#30D158; --warnText:#FF9F0A; --badText:#FF453A; --accText:#0A84FF;
-    --bg:#000; --card:#1C1C1E; --card2:#2C2C2E;
-    --t1:#F5F5F7; --t2:#98989D; --t3:#6E6E73;
-    --line:rgba(84,84,88,.5); --line2:rgba(84,84,88,.55); --fill:rgba(118,118,128,.24);
+    --accent:#2563EB; --ok:#22C55E; --warn:#FBBF24; --bad:#F87171; --once:#A855F7;
+    --okText:#4ADE80; --warnText:#FBBF24; --badText:#FCA5A5; --accText:#60A5FA;
+    --bg:#090B10; --card:#131722; --card2:#1C2230;
+    --ink-sel:#2563EB;
+    --deck:#161B28; --deck2:#1F2638; --deck-line:rgba(255,255,255,.10);
+    --deck-t1:#F8FAFC; --deck-t2:#94A3B8; --deck-t3:#64748B; --deck-fill:rgba(255,255,255,.11);
+    --deck-ok:#4ADE80; --deck-warn:#FBBF24; --deck-bad:#FCA5A5;
+    --t1:#F1F5F9; --t2:#94A3B8; --t3:#64748B;
+    --line:rgba(255,255,255,.09); --line2:rgba(255,255,255,.15); --fill:rgba(255,255,255,.08);
     --tint:.18;
-    --barbg:rgba(0,0,0,.9); --pinbg:rgba(28,28,30,.86);
-    --shadow:none;
+    --barbg:rgba(9,11,16,.90); --pinbg:rgba(22,27,40,.94);
+    --shadow:0 2px 10px rgba(0,0,0,.28);
+    --deck-shadow:0 12px 32px rgba(0,0,0,.45);
   }
 }
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -67,21 +77,22 @@ input,textarea{font:inherit;color:inherit}
  * 🔴 选中与在线走两个通道，永不共享同一属性：选中只改底色，在线只改左侧圆点。
  * 选中且离线时降底色不透明度而不是变灰——它还是被选中的那枚，只是机器不在。
  * 非在线态额外在胶囊里写字，不靠颜色单独承担。 */
-#devbar{flex:none;display:flex;gap:8px;padding:6px 16px 0}
-.chip{height:34px;padding:0 13px;border-radius:17px;background:var(--card);
-      border:.5px solid var(--line2);display:flex;align-items:center;gap:7px;flex:none}
+#devbar{flex:none;display:flex;align-items:center;gap:8px;padding:10px 14px 2px}
+.chip{height:34px;padding:0 13px;border-radius:999px;background:var(--card);
+      border:1px solid var(--line2);display:flex;align-items:center;gap:7px;flex:none;
+      transition:background-color var(--mo1) var(--ease),border-color var(--mo1) var(--ease),color var(--mo1) var(--ease)}
 .chip .cdot{width:7px;height:7px;border-radius:4px;background:var(--ok);flex:none}
 .chip.waking .cdot{background:var(--warn);animation:pulse 1.4s infinite}
 .chip.off .cdot{background:var(--t3);opacity:.6}
-.chip .cname{font-size:13px}
+.chip .cname{font-size:13px;font-weight:500}
 .chip.off .cname{color:var(--t3)}
-.chip.sel{background:var(--accent);border-color:transparent}
+.chip.sel{background:var(--ink-sel);border-color:transparent;color:#fff;box-shadow:0 2px 8px rgba(15,23,42,.16)}
 .chip.sel .cname{color:#fff;font-weight:600}
-.chip.sel .cdot{background:#7DF29A}
-.chip.sel.waking .cdot{background:#FFD79A}
-.chip.sel.off{opacity:.55}
-.chip.sel.off .cdot{background:#fff;opacity:.5}
-.chip .cnote{font-size:11px;color:rgba(255,255,255,.85)}
+.chip.sel .cdot{background:#4ADE80}
+.chip.sel.waking .cdot{background:#FBBF24}
+.chip.sel.off{opacity:.62}
+.chip.sel.off .cdot{background:#fff;opacity:.55}
+.chip .cnote{font-size:11px;color:rgba(255,255,255,.82)}
 .chip:not(.sel) .cnote{color:var(--t3)}
 /* 账号胶囊：常驻在设备之后，一台设备都没有时它是屏幕上唯一的出路。 */
 .chip.acct{background:var(--fill);border-color:transparent;padding:0 12px}
@@ -91,63 +102,85 @@ input,textarea{font:inherit;color:inherit}
 @keyframes spin{to{transform:rotate(360deg)}}
 
 /* ---------- 横条：版本落后 / 离线（A7 A8）---------- */
-.bar{margin:10px 14px 0;border-radius:12px;padding:10px 12px;display:flex;
+.bar{margin:8px 14px 0;border-radius:12px;padding:9px 12px;display:flex;
      align-items:center;gap:9px;font-size:13px;font-weight:600;flex:none}
-.bar.warn{background:rgba(255,159,10,.16);color:var(--warnText)}
-.bar.gray{background:var(--fill);color:var(--t1)}
+.bar.warn{background:rgba(245,158,11,.15);color:var(--warnText);border:1px solid rgba(245,158,11,.25)}
+.bar.gray{background:var(--card);color:var(--t1);border:1px solid var(--line2)}
 .bar .grow{flex:1;min-width:0}
 .bar .act{color:var(--accent);flex:none}
-.spinner{width:14px;height:14px;border-radius:8px;border:2px solid rgba(128,128,128,.3);
+.spinner{width:14px;height:14px;border-radius:8px;border:2px solid rgba(148,163,184,.35);
          border-top-color:currentColor;animation:spin .8s linear infinite;flex:none}
 
-/* ---------- 钉住卡（A1 主痛点解法）----------
+/* ---------- 钉住主控台（深色硬件控制台 Deck）----------
  * 设备条 + 播控卡是同一个固定层，永不参与滚动；滚动只发生在下方清单里。
- * 清单向上滚过 24px 时压成常驻条：暂停、音量、后退 15 秒**全部还在**，
- * 不需要滚回顶部。 */
-#pin{flex:none;transition:padding .18s ease-out}
-#pin .pincard{margin:12px 14px 0;background:var(--card);border-radius:18px;
-              box-shadow:var(--shadow);padding:16px 20px 18px;
-              display:flex;flex-direction:column;gap:14px}
+ * 视觉上以深色阳极氧化控制台作为首页唯一主角，把「正在播放 + 输出 + 音量」和下方的
+ * 「轻盈打击垫素材区」拉开层级，一眼分清主控与选材。 */
+#pin{flex:none;transition:padding var(--mo2) var(--ease)}
+#pin .pincard{margin:10px 14px 0;background:var(--deck);color:var(--deck-t1);border-radius:20px;
+              border:1px solid var(--deck-line);box-shadow:var(--deck-shadow);
+              padding:15px 16px 14px;display:flex;flex-direction:column;gap:11px;
+              background-image:linear-gradient(180deg,rgba(255,255,255,.045) 0%,rgba(255,255,255,0) 42%)}
 #pinhead{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
-#pintitle{font-size:18px;font-weight:600;letter-spacing:-.01em}
-#pinsub{font-size:12px;color:var(--t2);font-family:var(--mono)}
-.track{height:4px;border-radius:2px;background:var(--fill);overflow:hidden}
-.track>i{display:block;height:100%;background:var(--accent);border-radius:2px;
+#pintitle{font-size:17px;font-weight:650;letter-spacing:-.015em;color:var(--deck-t1);line-height:1.25}
+#pinsub{font-size:11.5px;color:var(--deck-t2);font-family:var(--mono);font-variant-numeric:tabular-nums}
+.deck-info{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+#pinsound{font-size:12px;color:var(--deck-t2);min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#pinsound b{color:var(--deck-t1);font-family:var(--mono)}
+#pinout{display:inline-flex;align-items:center;gap:5px;max-width:58%;min-width:0;
+        padding:4px 9px;border-radius:999px;background:var(--deck2);border:1px solid var(--deck-line);
+        font-size:11.5px;color:var(--deck-t2);cursor:pointer;flex:none;
+        transition:background-color var(--mo1) var(--ease)}
+#pinout:active{background:rgba(255,255,255,.14)}
+#pinout .outname{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--deck-t1);font-weight:500}
+#pinout .outsw{color:#60A5FA;font-weight:600;flex:none;white-space:nowrap}
+.track{height:4px;border-radius:2px;background:var(--deck-fill);overflow:hidden}
+.track>i{display:block;height:100%;background:#3B82F6;border-radius:2px;
          transition:width 1s linear}
-#pinwrap{display:flex;flex-direction:column;gap:16px}
+#pinwrap{display:flex;flex-direction:column;gap:11px}
 /* 进度条两端内缩一点：满宽顶到卡片内边距时，看起来像贴在边上。 */
 #seekwrap{margin:2px 2px 0;position:relative}
-/* 🔴 4px 高的东西谁也拖不准，所以命中区是一层 32px 的**绝对定位覆盖层**，
- * 不占布局高度 —— 钉住卡的两个高度（展开 195 / 压缩 101）是量着定的，
- * 让进度条真长高 28px 会把压缩那档一起顶走。 */
+/* 🔴 4px 高的东西谁也拖不准，所以命中区是一层 32px 的绝对定位覆盖层，不占布局高度。 */
 #seekwrap>input{position:absolute;left:0;width:100%;height:32px;top:50%;
   transform:translateY(-50%);-webkit-appearance:none;appearance:none;
   background:none;margin:0;z-index:1;touch-action:none}
 #seekwrap>input::-webkit-slider-runnable-track{height:32px;background:none;border:0}
 #seekwrap>input::-webkit-slider-thumb{-webkit-appearance:none;width:13px;height:13px;
-  border-radius:7px;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.32);margin-top:9.5px}
+  border-radius:7px;background:#fff;box-shadow:0 1px 5px rgba(0,0,0,.45);margin-top:9.5px}
 #seekwrap>input::-moz-range-track{height:32px;background:none;border:0}
 #seekwrap>input::-moz-range-thumb{width:13px;height:13px;border:0;border-radius:7px;
-  background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.32)}
-/* 拖不了就别摆一个拖不动的钮：白圆点还在原地，等于说「你可以拖」。 */
+  background:#fff;box-shadow:0 1px 5px rgba(0,0,0,.45)}
 #seekwrap>input:disabled{pointer-events:none;opacity:0}
-/* 拖的时候填充要跟着手指走，1 秒的过渡会拖出一条尾巴。 */
 #pinbar.held>i{transition:none}
-#transport{display:flex;align-items:center;gap:16px}
-/* 后退 15 秒：弧形箭头包着数字，是这个动作的通用符号。
- * 「↺15」在真机上没人认出来——用户直接问「播放按钮旁边那个是什么按钮」。 */
-.tbtn{width:52px;height:52px;border-radius:26px;background:var(--card2);display:flex;
-      align-items:center;justify-content:center;flex:none;color:var(--t1)}
-.tbtn svg{width:26px;height:26px}
-#pin.compact .tbtn svg{width:21px;height:21px}
-#bPlay{width:64px;height:64px;border-radius:32px;background:var(--accent);
-       box-shadow:0 4px 14px rgba(10,108,255,.35);display:flex;align-items:center;
-       justify-content:center;flex:none;gap:5px;color:#fff;font-size:22px}
-#bPlay[disabled]{background:var(--fill);color:var(--t3);box-shadow:none}
-#pinmeta{flex:1;display:flex;flex-direction:column;gap:4px;min-width:0;font-size:12px;color:var(--t2)}
-#pinmeta b{color:var(--t1);font-family:var(--mono)}
-.volrow{display:flex;align-items:center;gap:12px;padding:0 2px}
-.volrow .sl{flex:1;min-width:0}
+#row2{display:flex;align-items:center;gap:12px}
+#transport{display:flex;align-items:center;gap:10px;flex:none}
+.tbtn{width:44px;height:44px;border-radius:22px;background:var(--deck2);border:1px solid var(--deck-line);
+      display:flex;align-items:center;justify-content:center;flex:none;color:var(--deck-t1);
+      transition:transform var(--mo1) var(--ease),background-color var(--mo1) var(--ease)}
+.tbtn:active{transform:scale(.96);background:rgba(255,255,255,.14)}
+.tbtn svg{width:22px;height:22px}
+#pin.compact .tbtn svg{width:19px;height:19px}
+#bPlay{width:54px;height:54px;border-radius:27px;background:var(--accent);
+       box-shadow:0 6px 18px rgba(37,99,235,.42);display:flex;align-items:center;
+       justify-content:center;flex:none;color:#fff;
+       transition:transform var(--mo1) var(--ease),background-color var(--mo1) var(--ease)}
+#bPlay:active{transform:scale(.95)}
+#bPlay svg{width:22px;height:22px;display:block}
+#bPlay[disabled]{background:var(--deck-fill);color:var(--deck-t3);box-shadow:none}
+#pin .volrow{flex:1;min-width:0;display:flex;align-items:center;gap:9px;padding:0}
+#pin .volrow .sl{flex:1;min-width:0}
+#pin .sl>input::-webkit-slider-runnable-track{background:var(--deck-fill)}
+#pin .sl>input::-moz-range-track{background:var(--deck-fill)}
+#pin .sl>b{background:var(--deck-ok)}
+#pin .sl.app>b{background:var(--deck-t2)}
+#pin .slnote{color:var(--deck-t2)}
+/* 主控台内部徽标（暗底高对比） */
+#pin .badge.ok{background:rgba(52,211,153,.16);color:var(--deck-ok)}
+#pin .badge.warn{background:rgba(251,191,36,.18);color:var(--deck-warn)}
+#pin .badge.bad{background:rgba(248,113,113,.20);color:var(--deck-bad)}
+#pin .badge.mut{background:var(--deck-fill);color:var(--deck-t2)}
+#pin .badge.acc{background:rgba(59,130,246,.22);color:#93C5FD}
+#pin #volKind{height:24px;padding:0 8px;font-size:11px;font-family:var(--mono);font-variant-numeric:tabular-nums}
+#pin #bRestHold{background:rgba(251,191,36,.18);color:var(--deck-warn);height:26px;padding:0 8px;font-size:11px}
 /* ---------- 调频率试震感 ----------
  * 贴着天花板放顿击，找楼板最吃的那个频率。只换频率、音色不变，比出来才公平。
  * 大读数是这张卡的主角；每敲一下它闪一下强调色（180ms），扫描时盯着它就知道
@@ -175,24 +208,23 @@ input,textarea{font:inherit;color:inherit}
 #toneShape>button.on{background:var(--accent);color:#fff;font-weight:600}
 .toneticks{display:flex;justify-content:space-between;font:11px/1 var(--mono);color:var(--t3);padding:0 6px}
 @media (prefers-reduced-motion:reduce){.tonehz b{transition:none}}
-/* 压缩态：84px 常驻条 */
-#pin.compact .pincard{margin:6px 14px 0;padding:6px 12px 8px!important;gap:6px;border-radius:14px;
-                      background:var(--pinbg);backdrop-filter:blur(12px);
-                      box-shadow:0 4px 14px rgba(0,0,0,.05)}
+/* 压缩态：紧凑深色常驻条 */
+#pin.compact .pincard{margin:6px 14px 0;padding:8px 12px 9px!important;gap:7px;border-radius:16px;
+                      background:var(--pinbg);backdrop-filter:blur(14px);
+                      box-shadow:0 6px 18px rgba(15,23,42,.22)}
 #pin.compact #pinhead{align-items:center;gap:8px}
-/* 压缩态标题和时间并成一行（稿子 A1 板 2 就是这样），省下的正是那十几像素。 */
 #pin.compact #pinhead>div{flex-direction:row!important;align-items:baseline;gap:8px}
-#pin.compact #pintitle{font-size:12px;font-weight:400;color:var(--t2);order:2;flex:1;line-height:1.2}
+#pin.compact #pintitle{font-size:12.5px;font-weight:500;color:var(--deck-t1);order:2;flex:1;line-height:1.2}
 #pin.compact #pinsub{font-size:11px;order:3;flex:none;line-height:1.2}
 #pin.compact #evi{order:4;height:22px;padding:0 7px;font-size:11px}
-#pin.compact #transport{gap:10px}
-#pin.compact .tbtn{width:40px;height:40px;font-size:10px}
-#pin.compact #bPlay{width:44px;height:44px;font-size:17px;box-shadow:none}
-#pin.compact #pinmeta{display:none}
-#pin.compact #pinwrap{display:flex;flex-direction:column;gap:6px}
+#pin.compact .deck-info{display:none}
+#pin.compact #transport{gap:8px}
+#pin.compact .tbtn{width:38px;height:38px}
+#pin.compact #bPlay{width:42px;height:42px;box-shadow:none}
+#pin.compact #bPlay svg{width:18px;height:18px}
+#pin.compact #pinwrap{display:flex;flex-direction:column;gap:7px}
 #pin.compact #seekwrap{margin:0}
-/* 🔴 压缩态的命中区只向**上**长。往下 6px 就是播放按钮的顶边——拿最常按的
- * 那个键去换一个更好拖的进度条不划算。上面是标题和时间，点它们本来没有动作。 */
+/* 🔴 压缩态的命中区只向上长，避免抢播放按钮顶边 */
 #pin.compact #seekwrap>input{height:20px;top:auto;bottom:-4px;transform:none}
 #pin.compact #row2{display:flex;align-items:center;gap:10px}
 #pin.compact .volrow{flex:1;min-width:0}
@@ -209,14 +241,20 @@ input,textarea{font:inherit;color:inherit}
 .badge .sm{font-size:11px;letter-spacing:-.05em}
 
 /* ---------- 分段 / 步进 / 开关 / 滑块（A10）---------- */
-.seg{height:32px;background:var(--fill);border-radius:9px;display:flex;padding:2px;flex:none}
-.seg>button{height:28px;padding:0 14px;border-radius:7px;font-size:13px;color:var(--t2);
-            display:flex;align-items:center;justify-content:center}
-.seg>button.on{background:var(--card);box-shadow:0 1px 2px rgba(0,0,0,.12);
-                font-weight:600;color:var(--t1)}
-@media (prefers-color-scheme:dark){.seg>button.on{background:#636366;color:#fff}}
+.seg{height:34px;background:var(--fill);border-radius:10px;display:flex;padding:3px;flex:none;gap:2px}
+.seg>button{height:28px;padding:0 13px;border-radius:7.5px;font-size:13px;font-weight:500;color:var(--t2);
+            display:flex;align-items:center;justify-content:center;
+            transition:background-color var(--mo2) var(--ease),color var(--mo2) var(--ease)}
+.seg>button.on{background:var(--ink-sel);color:#fff;font-weight:600;box-shadow:0 1px 3px rgba(15,23,42,.18)}
 .seg.wide{height:40px;border-radius:11px;padding:3px;width:100%}
 .seg.wide>button{flex:1;height:34px;border-radius:8px;font-size:15px;padding:0}
+/* 工具栏轻量动作按钮（音效 / 语音 / 下载） */
+.toolgrp{display:flex;align-items:center;gap:6px;flex:none}
+.tpill{height:34px;padding:0 10px;border-radius:10px;background:var(--card);border:1px solid var(--line2);
+       color:var(--t1);font-size:12.5px;font-weight:600;display:inline-flex;align-items:center;gap:4px;flex:none;
+       transition:background-color var(--mo1) var(--ease),border-color var(--mo1) var(--ease),transform var(--mo1) var(--ease)}
+.tpill svg{width:14px;height:14px;color:var(--accent);flex:none}
+.tpill:active{transform:scale(.96);background:var(--card2)}
 .step{height:34px;display:flex;align-items:center;gap:2px;background:var(--fill);
       border-radius:10px;padding:0 2px;flex:none}
 .step>button{width:32px;height:30px;border-radius:8px;font-size:19px;font-weight:600;
@@ -315,39 +353,51 @@ main{flex:1;min-height:0;display:flex;flex-direction:column}
  *   正在响 = 整块实色强调底 + 白字 + 底部进度条
  *   装着但没在响（播完 / 暂停）= 浅强调底 + 2px 强调描边
  *   刚点下、机器还没回话 = 2px 强调描边 + 角上转圈 */
-.pads{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:8px}
-.pd{position:relative;height:72px;border-radius:14px;background:var(--card);
-    border:.5px solid var(--line2);padding:9px 10px 8px 13px;display:flex;flex-direction:column;
+.pads{display:grid;grid-template-columns:repeat(auto-fill,minmax(106px,1fr));gap:9px}
+.pd{position:relative;height:76px;border-radius:15px;background:var(--card);
+    border:1px solid var(--line);box-shadow:0 1px 2px rgba(15,23,42,.04);
+    padding:10px 10px 9px 14px;display:flex;flex-direction:column;
     justify-content:space-between;text-align:left;overflow:hidden;color:var(--t1);
     user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;
-    transition:transform var(--mo1) var(--ease),background-color var(--mo1) var(--ease)}
-.pd::before{content:'';position:absolute;left:0;top:0;bottom:0;width:4px;background:var(--cc,var(--t3))}
-.pd:active{transform:scale(.96)}
-.pd .nm{font-size:13.5px;font-weight:500;line-height:1.25;padding-right:16px;
-        display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-all}
-.pd .meta{display:flex;align-items:center;gap:5px;font:11px/1 var(--mono);color:var(--t2);min-width:0}
+    transition:transform var(--mo1) var(--ease),background-color var(--mo1) var(--ease),border-color var(--mo1) var(--ease),box-shadow var(--mo1) var(--ease)}
+.pd::before{content:'';position:absolute;left:0;top:10px;bottom:10px;width:3.5px;border-radius:0 3px 3px 0;background:var(--cc,var(--t3))}
+.pd:active{transform:scale(.965)}
+.pd .nm{font-size:13.5px;font-weight:600;line-height:1.28;padding-right:18px;letter-spacing:-.01em;
+        display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;
+        word-break:normal;overflow-wrap:anywhere}
+.pd .meta{display:flex;align-items:center;gap:5px;font:500 11px/1 var(--mono);color:var(--t2);min-width:0;font-variant-numeric:tabular-nums}
 .pd .meta .fav{color:var(--warn);font-family:inherit}
 .pd .more{position:absolute;right:0;top:0;width:32px;height:30px;font-size:14px;color:var(--t3);
           display:flex;align-items:flex-start;justify-content:flex-end;padding:6px 8px 0 0}
 .pd .spin{position:absolute;right:8px;bottom:8px;width:13px;height:13px}
-.pd .pfill{position:absolute;left:0;bottom:0;height:3px;width:0;background:rgba(255,255,255,.92)}
-.pd.live{background:var(--accent);border-color:transparent;color:#fff}
-.pd.live::before{background:rgba(255,255,255,.5)}
-.pd.live .meta,.pd.live .more{color:rgba(255,255,255,.88)}
-.pd.live .meta .fav{color:#FFE08A}
-.pd.held{background:color-mix(in srgb,var(--accent) 14%,var(--card));
+.pd .pfill{position:absolute;left:0;bottom:0;height:3px;width:0;background:rgba(255,255,255,.94)}
+.pd.live{background:var(--accent);border-color:transparent;color:#fff;
+         box-shadow:0 6px 18px rgba(26,92,255,.32);
+         background-image:linear-gradient(180deg,rgba(255,255,255,.12) 0%,rgba(255,255,255,0) 60%)}
+.pd.live::before{background:rgba(255,255,255,.65);top:0;bottom:0;border-radius:0}
+.pd.live .meta,.pd.live .more{color:rgba(255,255,255,.9)}
+.pd.live .meta .fav{color:#FDE68A}
+.pd.held{background:color-mix(in srgb,var(--accent) 12%,var(--card));
          box-shadow:inset 0 0 0 2px var(--accent);border-color:transparent}
 .pd.held .meta{color:var(--accText)}
 .pd.wait{box-shadow:inset 0 0 0 2px var(--accent);border-color:transparent}
 .pd.flash{box-shadow:inset 0 0 0 2px var(--bad)}
-.pd[data-c=thud]{--cc:#5856D6}.pd[data-c=hit]{--cc:#FF9F0A}.pd[data-c=mach]{--cc:#A2845E}
-.pd[data-c=chair]{--cc:#30B0C7}.pd[data-c=step]{--cc:#34C759}.pd[data-c=voice]{--cc:#FF2D55}
-@media (prefers-reduced-motion:reduce){.pd:active{transform:none}}
+.pd[data-c=thud]{--cc:#6366F1}.pd[data-c=hit]{--cc:#F59E0B}.pd[data-c=mach]{--cc:#A87C4F}
+.pd[data-c=chair]{--cc:#06B6D4}.pd[data-c=step]{--cc:#10B981}.pd[data-c=voice]{--cc:#F43F5E}
+.pd[data-c=low]{--cc:#8B5CF6}.pd[data-c=appl]{--cc:#0EA5E9}
+@media (prefers-reduced-motion:reduce){.pd:active,.tbtn:active,#bPlay:active,.tpill:active,#fab:active{transform:none}}
 /* 素材分类条：一行横滑。选中态直接复用 .chip.sel 的实色强调底，不另写一套皮肤。 */
-.catbar{display:flex;gap:8px;overflow:auto hidden;touch-action:pan-x;flex:none;
-        padding:8px 14px 2px;scrollbar-width:none}
+.catbar{display:flex;gap:7px;overflow:auto hidden;touch-action:pan-x;flex:none;
+        padding:8px 14px 4px;scrollbar-width:none}
 .catbar::-webkit-scrollbar{display:none}
-.catbar .chip{height:32px;padding:0 13px;flex:none}
+.catbar .chip{height:31px;padding:0 12px;flex:none}
+/* 定时筛选项（复用 .chip 强选中态） */
+.filterbar{display:flex;gap:8px;overflow:auto hidden;touch-action:pan-x;flex:none;
+           padding:10px 14px 2px;scrollbar-width:none}
+.filterbar::-webkit-scrollbar{display:none}
+.filterbar .chip{height:32px;padding:0 13px;flex:none}
+.filterbar .chip .cnt{font-family:var(--mono);font-size:11.5px;opacity:.72;font-variant-numeric:tabular-nums}
+.filterbar .chip.sel .cnt{opacity:.9;color:#fff}
 .search{height:36px;border-radius:11px;background:var(--fill);display:flex;align-items:center;
         gap:8px;padding:0 12px;flex:none}
 .search input{flex:1;min-width:0;border:0;background:none;outline:none;font-size:14px}
@@ -361,24 +411,36 @@ main{flex:1;min-height:0;display:flex;flex-direction:column}
 .skel{height:14px;border-radius:5px;background:var(--fill);animation:pulse 1.4s infinite}
 
 /* ---------- 悬浮主按钮 + tab（A1）---------- */
-/* 拇指最容易够到的位置：tab 条上方 13px（A1）。 */
-#fab{position:absolute;left:14px;right:14px;height:52px;border-radius:26px;background:var(--accent);
-     bottom:calc(49px + env(safe-area-inset-bottom) + 13px);
-     box-shadow:0 8px 24px rgba(10,108,255,.4);display:flex;align-items:center;justify-content:center;
-     gap:9px;color:#fff;z-index:5;transition:height .18s ease-out}
-#fab.stop{background:var(--card);color:var(--bad);border:.5px solid rgba(255,59,48,.4);
-          box-shadow:0 8px 24px rgba(0,0,0,.12)}
-#fab .fl{font-size:16px;font-weight:600}
-#fab .fs{font-size:12px;opacity:.8}
-#fab.small{height:44px}
+/* 右下角克制悬浮胶囊：不铺满整行、不抢播放键的强调蓝，拇指一抬即按；运行中切为醒目红停条 */
+#fab{position:absolute;right:14px;height:46px;padding:0 18px;border-radius:23px;
+     background:var(--deck);color:#fff;border:1px solid var(--deck-line);
+     bottom:calc(54px + env(safe-area-inset-bottom) + 12px);
+     box-shadow:0 8px 24px rgba(15,23,42,.26);display:flex;align-items:center;justify-content:center;
+     gap:8px;z-index:5;transition:transform var(--mo1) var(--ease),height var(--mo2) var(--ease),padding var(--mo2) var(--ease)}
+@media (prefers-color-scheme:dark){
+  #fab:not(.stop){background:#232C40;border-color:rgba(148,163,184,.32);box-shadow:0 10px 28px rgba(0,0,0,.6)}
+}
+#fab:active{transform:scale(.97)}
+#fab svg{width:16px;height:16px;flex:none;color:#60A5FA}
+#fab.stop{left:14px;right:14px;background:var(--card);color:var(--badText);
+          border:1.5px solid rgba(239,68,68,.45);box-shadow:0 8px 24px rgba(239,68,68,.16)}
+#fab.stop svg{color:var(--bad)}
+#fab .fl{font-size:14.5px;font-weight:650}
+#fab .fs{font-size:12px;color:var(--deck-t2)}
+#fab.stop .fs{color:var(--badText);opacity:.85}
+#fab.small{height:40px;padding:0 15px}
 #fab.small .fs{display:none}
-nav{flex:none;height:calc(49px + env(safe-area-inset-bottom));background:var(--barbg);
-    border-top:.5px solid var(--line);display:flex;
-    padding-bottom:env(safe-area-inset-bottom);backdrop-filter:blur(12px)}
+nav{flex:none;height:calc(54px + env(safe-area-inset-bottom));background:var(--barbg);
+    border-top:1px solid var(--line);display:flex;
+    padding-bottom:env(safe-area-inset-bottom);backdrop-filter:blur(16px)}
 nav>button{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;
-           gap:4px;font-size:10px;color:var(--t3)}
-nav>button.on{color:var(--accent);font-weight:600}
-nav .ni{font-size:16px;line-height:1}
+           gap:3px;font-size:10.5px;font-weight:500;color:var(--t3);
+           transition:color var(--mo1) var(--ease)}
+nav>button.on{color:var(--accent);font-weight:650}
+nav .ni{width:42px;height:26px;border-radius:13px;display:flex;align-items:center;justify-content:center;
+        transition:background-color var(--mo2) var(--ease)}
+nav>button.on .ni{background:color-mix(in srgb,var(--accent) 14%,transparent)}
+nav .ni svg{width:19px;height:19px;display:block}
 
 /* ---------- 弹层（A3 A5）：头尾钉住，只有中间滚 ---------- */
 .mask{position:fixed;inset:0;background:rgba(0,0,0,.4);z-index:20;display:flex;
@@ -497,34 +559,37 @@ nav .ni{font-size:16px;line-height:1}
 .vd.mut{color:var(--t2)}
 
 /* 手机从共享库整段播放。只针对远程设备的操作不出现在这个目标下。 */
-.phone-mode #itemTabs [data-t=shared], .phone-mode #bAdd, .phone-mode #bNewRule,
+.phone-mode #itemTabs [data-t=shared], .phone-mode #bAdd, .phone-mode #bNewRule, .phone-mode #schedFilter,
 .phone-mode #forgePullRow, .phone-mode #speakPullRow, .phone-mode #bToneOpen,
 .phone-mode #fpSave, .phone-mode #itemMenuBtns button:not(:nth-child(2)):not(:nth-child(3)){display:none!important}
 .phone-mode #itemTabs {background:none;padding:0}
-.phone-mode #itemTabs button {background:none;box-shadow:none;padding:0;font-size:14px}
+.phone-mode #itemTabs button {background:none;box-shadow:none;padding:0;font-size:14px;color:var(--t1)}
 body.phone-mode #pinout {cursor:default}
 #devbar .desktop-device-name {display:none}
 @media (min-width:900px) and (pointer:fine){
   #devbar .desktop-device-name {display:inline}
   #devbar .phone-device-name {display:none}
 }
-@media (prefers-color-scheme:dark){
-  #devbar .chip.sel:not(.off) .cname {color:var(--bg)}
-}
 
 /* ---------- 桌面 1100（A9）----------
- * tab 条留在底部，只是横排加文字——手机与桌面共用一套导航记忆。 */
+ * 桌面端三区水平主控台：左（曲目+状态+输出）| 中（进度+播控）| 右（音量），层次均衡无悬空。 */
 @media (min-width:900px) and (pointer:fine){
-  #app{max-width:1100px;margin:0 auto;border-left:.5px solid var(--line);
-       border-right:.5px solid var(--line)}
-  #pin .pincard{flex-direction:row;align-items:center;gap:22px;padding:14px 20px}
-  #pin #pinwrap{flex:1;display:flex;align-items:center;gap:22px;min-width:0}
-  #pin #pinhead{flex-direction:column;align-items:flex-start;gap:6px;width:300px;flex:none}
-  #pin #seekwrap{width:300px;flex:none;order:-1}
-  #pin .volrow{flex:1;min-width:160px}
-  nav{height:60px;justify-content:center;gap:56px;padding-bottom:0}
-  nav>button{flex:none;flex-direction:row;gap:8px;font-size:13px}
-  #fab{left:auto;right:20px;width:200px;bottom:73px}
+  #app{max-width:1120px;margin:0 auto;border-left:1px solid var(--line);
+       border-right:1px solid var(--line)}
+  #pin .pincard{display:grid;grid-template-columns:minmax(260px,1.2fr) minmax(300px,1.4fr);
+                gap:12px 24px;align-items:center;padding:16px 22px}
+  #pin .deck-left{display:flex;flex-direction:column;gap:8px;min-width:0}
+  #pin #pinwrap{display:flex;flex-direction:column;gap:10px;min-width:0}
+  #pin .deck-info{justify-content:flex-start;gap:10px}
+  #pin #pinout{max-width:none}
+  .pd:hover{border-color:var(--line2);box-shadow:0 4px 12px rgba(15,23,42,.08)}
+  .pd.live:hover{border-color:transparent;box-shadow:0 8px 22px rgba(26,92,255,.38)}
+  .tpill:hover{border-color:var(--accent);color:var(--accent)}
+  nav{height:58px;justify-content:center;gap:48px;padding-bottom:0}
+  nav>button{flex:none;flex-direction:row;gap:8px;font-size:13.5px;padding:0 12px}
+  nav .ni{width:30px;height:26px}
+  #fab{right:20px;bottom:72px}
+  #fab.stop{left:auto;right:20px;min-width:260px}
 }
 </style>
 </head>
@@ -534,15 +599,21 @@ body.phone-mode #pinout {cursor:default}
   <div id="devbar" class="hchips"></div>
   <div id="bars"></div>
 
-  <!-- 钉住卡：设备条 + 播控是同一个固定层，永不参与滚动（A1） -->
+  <!-- 钉住主控台：深色精密声场控制台，滚动时压成紧凑控制条 -->
   <div id="pin">
     <div class="pincard">
-      <div id="pinhead">
-        <div class="ell" style="display:flex;flex-direction:column;gap:3px;min-width:0;flex:1">
-          <div id="pintitle" class="ell">还没装载</div>
-          <div id="pinsub">0:00 / 0:00</div>
+      <div class="deck-left">
+        <div id="pinhead">
+          <div class="ell" style="display:flex;flex-direction:column;gap:3px;min-width:0;flex:1">
+            <div id="pintitle" class="ell">还没装载</div>
+            <div id="pinsub">0:00 / 0:00</div>
+          </div>
+          <span id="evi" class="badge mut">未连接</span>
         </div>
-        <span id="evi" class="badge mut">未连接</span>
+        <div class="deck-info">
+          <div id="pinsound">等待出声</div>
+          <button id="pinout" type="button" title="切换输出设备"><span class="outname">—</span></button>
+        </div>
       </div>
       <div id="pinwrap">
         <div id="seekwrap">
@@ -562,15 +633,11 @@ body.phone-mode #pinout {cursor:default}
                 <text x="12" y="16.7" text-anchor="middle" font-size="8.4"
                       font-weight="700" fill="currentColor"
                       font-family="-apple-system,system-ui,sans-serif">15</text></svg></button>
-            <button id="bPlay">▶</button>
-            <div id="pinmeta">
-              <div id="pinsound">等待出声</div>
-              <div id="pinout" class="ell">—</div>
-            </div>
+            <button id="bPlay" aria-label="播放或暂停"><svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M5.5 3.6 16.5 10 5.5 16.4Z"/></svg></button>
           </div>
           <div class="volrow">
             <div class="sl" id="volWrap"><b id="volFill" style="width:0"></b>
-              <input id="vol" type="range" min="0" max="100" value="100">
+              <input id="vol" type="range" min="0" max="100" value="100" aria-label="音量">
               <span class="slnote hide" id="volNote"></span>
             </div>
             <span id="volKind" class="badge mut">音量</span>
@@ -583,15 +650,17 @@ body.phone-mode #pinout {cursor:default}
 
   <!-- 现在页：成品清单 -->
   <main id="tabNow">
-    <div class="pad" style="flex:none;padding-top:14px;display:flex;align-items:center;gap:10px">
+    <div class="pad" style="flex:none;padding-top:12px;display:flex;align-items:center;gap:8px">
       <div class="seg" id="itemTabs">
-        <button data-t="local" class="on">本机 0</button>
-        <button data-t="shared">共享 0</button>
+        <button data-t="local" class="on" aria-pressed="true">本机 0</button>
+        <button data-t="shared" aria-pressed="false">共享 0</button>
       </div>
       <div style="flex:1"></div>
-      <button class="mini" id="bForge" style="background:var(--card);border:.5px solid var(--line2);color:var(--accent)">音效</button>
-      <button class="mini" id="bSpeak" style="background:var(--card);border:.5px solid var(--line2);color:var(--accent)">语音</button>
-      <button class="mini" id="bAdd" style="background:var(--card);border:.5px solid var(--line2);color:var(--accent)">下载</button>
+      <div class="toolgrp">
+        <button class="tpill" id="bForge"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M2 8h2l1.6-4.2L8 12.2l2.4-6.4L12 8h2"/></svg><span>音效</span></button>
+        <button class="tpill" id="bSpeak"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="2" width="5" height="7.5" rx="2.5"/><path d="M3.2 8.2a4.8 4.8 0 0 0 9.6 0M8 13v1.5"/></svg><span>语音</span></button>
+        <button class="tpill" id="bAdd"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.5v7.5m0 0-3-3m3 3 3-3M3 13.2h10"/></svg><span id="bAddLabel">下载</span></button>
+      </div>
     </div>
     <div class="pad hide" id="searchWrap" style="flex:none;padding-top:8px">
       <label class="search"><span style="color:var(--t3)">⌕</span>
@@ -604,7 +673,7 @@ body.phone-mode #pinout {cursor:default}
         试听在<b style="color:var(--t1)">你手上这台设备</b>响，不动被遥控的 Mac
       </div>
     </div>
-    <div class="pad scroll" id="itemScroll" style="flex:1;min-height:0;padding-top:8px;padding-bottom:190px">
+    <div class="pad scroll" id="itemScroll" style="flex:1;min-height:0;padding-top:8px;padding-bottom:130px">
       <div id="itemList"></div>
     </div>
   </main>
@@ -614,10 +683,12 @@ body.phone-mode #pinout {cursor:default}
     <div class="pad" style="flex:none;padding-top:10px;display:flex;align-items:flex-end;justify-content:space-between">
       <div><div style="font-size:26px;font-weight:700;letter-spacing:-.02em">定时</div>
         <div id="schedSub" style="font-size:12px;color:var(--t2)">—</div></div>
-      <button id="bNewRule" style="width:34px;height:34px;border-radius:17px;background:var(--accent);
-              color:#fff;font-size:21px;font-weight:300;display:flex;align-items:center;justify-content:center">+</button>
+      <button id="bNewRule" aria-label="新建定时规则" style="width:36px;height:36px;border-radius:18px;background:var(--accent);
+              color:#fff;font-size:22px;font-weight:400;display:flex;align-items:center;justify-content:center;
+              box-shadow:0 4px 12px rgba(26,92,255,.3)">+</button>
     </div>
-    <div class="pad scroll" id="schedScroll" style="flex:1;min-height:0;padding-top:12px;padding-bottom:120px">
+    <div class="filterbar" id="schedFilter" role="group" aria-label="定时筛选"></div>
+    <div class="pad scroll" id="schedScroll" style="flex:1;min-height:0;padding-top:10px;padding-bottom:120px">
       <div id="ruleList" style="display:flex;flex-direction:column;gap:10px"></div>
     </div>
   </main>
@@ -635,12 +706,12 @@ body.phone-mode #pinout {cursor:default}
     </div>
   </main>
 
-  <button id="fab"><span class="fl">自由排</span><span class="fs">选素材 · 定遍数 · 定时长</span></button>
+  <button id="fab"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 5h9.5l-2-2m2 2-2 2M15.5 13H6l2-2m-2 2 2 2"/></svg><span class="fl">自由排</span><span class="fs">连播编排</span></button>
 
   <nav>
-    <button data-tab="now" class="on"><span class="ni">▶</span>现在</button>
-    <button data-tab="sched"><span class="ni">◷</span>定时</button>
-    <button data-tab="log"><span class="ni">≡</span>日志</button>
+    <button data-tab="now" class="on"><span class="ni"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="6" height="6" rx="1.6"/><rect x="11" y="3" width="6" height="6" rx="1.6"/><rect x="3" y="11" width="6" height="6" rx="1.6"/><rect x="11" y="11" width="6" height="6" rx="1.6"/></svg></span>现在</button>
+    <button data-tab="sched"><span class="ni"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10.5" r="6.8"/><path d="M10 6.8v3.8l2.5 1.5M7 2.4h6"/></svg></span>定时</button>
+    <button data-tab="log"><span class="ni"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5.5h12M4 10h12M4 14.5h8"/></svg></span>日志</button>
   </nav>
 </div>
 
@@ -1712,12 +1783,13 @@ const S = {
   localAudition: null,
   devTarget: null, compact: false, endMode: null, openHist: null, itemSig: null,
   chipsSig: null, barsSig: null, eviSig: null, pinsoundHTML: null, pinoutHTML: null, fqHTML: null,
-  itemsDataSig: null, logSig: null,
+  itemsDataSig: null, logSig: null, playBtnPlaying: null,
   authAt: 0, authReady: null, bootSyncAt: 0, rtConnectedOnce: false,
   uid: localStorage.ssUid || '', fish: null, spk: null, spkBusy: false,
   sharedStatus: '', sharedLoad: null,
-  /* 素材栏的视图状态：分类、收藏（id 表）、最近播过（id 队列，新的在前） */
+  /* 素材栏的视图状态：分类、收藏（id 表）、最近播过（id 队列，新的在前）、定时筛选 */
   cat: localStorage.ssCat || 'all', fav: readLS('ssFav', {}), recent: readLS('ssRecent', []),
+  schedFilter: ['all', 'enabled', 'disabled'].includes(localStorage.ssSchedFilter) ? localStorage.ssSchedFilter : 'all',
 };
 
 /* 手机是当前页面的播放目标，不在远程设备表登记。媒体只在用户点播后读取。 */
@@ -1828,8 +1900,8 @@ function renderPhone(p) {
   $('#pinsound').textContent = phone.message || (phone.preparing ? '正在准备自由排…' : f
     ? (f.gapping ? '段间停顿' : '第 ' + (f.lap + 1) + ' 轮') + ' · 剩 ' + fmt(f.left)
     : '跟随系统音频输出');
-  $('#pinout').textContent = '蓝牙音箱在系统中选择';
-  $('#bPlay').textContent = playing ? '❚❚' : '▶';
+  $('#pinout').innerHTML = '<span class="outname">跟随系统音频</span>';
+  setPlayIcon(playing);
   $('#bPlay').disabled = !!phone.preparing || (!phone.item && !S.items.length);
   $('#bBack').style.opacity = phone.item ? 1 : .4;
   renderVol(p);
@@ -2231,6 +2303,16 @@ async function setLabel(label) {
 
 /* ---------- 钉住卡（A1）---------- */
 const METER = ['▁', '▂', '▃', '▄', '▅', '▆', '▇'];
+const PLAY_SVG = '<svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M5.5 3.6 16.5 10 5.5 16.4Z"/></svg>';
+const PAUSE_SVG = '<svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><rect x="4.6" y="3.8" width="3.8" height="12.4" rx="1.2"/><rect x="11.6" y="3.8" width="3.8" height="12.4" rx="1.2"/></svg>';
+function setPlayIcon(playing) {
+  const on = !!playing;
+  if (S.playBtnPlaying === on) return;
+  S.playBtnPlaying = on;
+  const b = $('#bPlay');
+  b.innerHTML = on ? PAUSE_SVG : PLAY_SVG;
+  b.setAttribute('aria-label', on ? '暂停' : '播放');
+}
 function renderNow() {
   const p = current();
   if (onPhone()) return renderPhone(p);
@@ -2291,7 +2373,7 @@ function renderNow() {
 
   // 传输
   const playing = p.state === 'playing';
-  $('#bPlay').textContent = playing ? '❚❚' : '▶';
+  setPlayIcon(playing);
   $('#bPlay').disabled = !isLive(p) && !isWaking(p);
   $('#bBack').style.opacity = p.state === 'idle' ? .4 : 1;
   const n = p.soundCount || 0, since = p.silentFor ?? -1;
@@ -2307,10 +2389,14 @@ function renderNow() {
   if (soundHTML !== S.pinsoundHTML) { S.pinsoundHTML = soundHTML; $('#pinsound').innerHTML = soundHTML; }
   const out = p.outputDevice;
   const outHTML = out
-    ? `${out.bluetooth ? '蓝牙音箱' : esc(out.transport || '输出')} · ${esc(out.name)}
-       <span style="color:var(--accent)">切换</span>`
-    : '<span style="color:var(--t3)">没有输出设备信息</span>';
-  if (outHTML !== S.pinoutHTML) { S.pinoutHTML = outHTML; $('#pinout').innerHTML = outHTML; }
+    ? `<span class="outname">${out.bluetooth ? '蓝牙' : esc(out.transport || '输出')} · ${esc(out.name)}</span><span class="outsw">切换</span>`
+    : '<span class="outname" style="color:var(--deck-t3)">无输出信息</span>';
+  if (outHTML !== S.pinoutHTML) {
+    S.pinoutHTML = outHTML;
+    const el = $('#pinout');
+    el.innerHTML = outHTML;
+    el.title = out ? `${out.bluetooth ? '蓝牙音箱' : (out.transport || '输出')} · ${out.name}（点击切换）` : '';
+  }
   renderVol(p);
   $('#bRestHold').classList.toggle('hide', !hasLegacyHold(p));
   if (!$('#mTone').classList.contains('hide')) renderTone();   // 设备上下线 / 升级了要跟着变
@@ -2463,7 +2549,7 @@ $('#seek').addEventListener('blur', () => { if (S.seekHeld) { releaseSeek(); ren
  *   ② **内容不够长就根本不压**：压完还得剩下滚动余量，否则压缩会把自己取消掉
  *      （短清单本来也没什么可让位的，不压是对的）
  *   ③ 改类和重绘都进 rAF，外加一个冷却窗——别在 scroll 回调里同步改布局 */
-const PIN_DELTA = 94;            // 展开 195 → 压缩 101，实测差值
+const PIN_DELTA = 84;            // 展开 189 → 压缩 106，实测差值
 let pinBusy = 0;
 function onScroll(el) {
   if (Date.now() < pinBusy) return;
@@ -2660,7 +2746,11 @@ function renderCats() {
 
 function renderItems() {
   renderCats();
-  $$('#itemTabs button').forEach(b => b.classList.toggle('on', b.dataset.t === S.itemTab));
+  $$('#itemTabs button').forEach(b => {
+    const on = b.dataset.t === S.itemTab;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
   $('#itemTabs button[data-t=local]').textContent = (onPhone() ? '共享素材 ' : '本机 ') + S.items.length;
   $('#itemTabs button[data-t=shared]').textContent = '共享 ' + S.shared.length;
   const many = (S.itemTab === 'local' ? S.items : S.shared).length > 12;
@@ -2670,7 +2760,9 @@ function renderItems() {
   $('#searchWrap').classList.toggle('hide', !many || folded);
   $('#catSearch') && $('#catSearch').classList.toggle('hide', !many);
   $('#auditNote').classList.toggle('hide', S.itemTab !== 'shared');
-  $('#bAdd').textContent = S.itemTab === 'local' ? '下载' : '上传本机';
+  const addLab = $('#bAddLabel');
+  if (addLab) addLab.textContent = S.itemTab === 'local' ? '下载' : '上传本机';
+  else $('#bAdd').textContent = S.itemTab === 'local' ? '下载' : '上传本机';
   $('#bAdd').title = S.itemTab === 'local'
     ? '粘一条链接，让那台 Mac 自己去下载' : '字节在 Mac 上，网页手里没有文件';
   // 🔴 三个按钮的名字压到两个字，是因为它们和左边那对标签挤同一行 —— 390 的
@@ -2684,7 +2776,6 @@ function renderItems() {
   const spk = $('#bSpeak');
   spk.classList.toggle('hide', S.itemTab !== 'local');
   spk.disabled = false;
-  spk.textContent = '语音';
   spk.style.opacity = '';
   spk.title = '打一句话，当场就能听；满意了再决定存不存';
   if (S.itemTab === 'shared') return renderShared();
@@ -2863,6 +2954,8 @@ async function loadShared() {
     if (S.sharedLoad !== request) return;
     S.sharedStatus = 'error'; onAuthErr(e);
   }
+  const sb = $('#itemTabs button[data-t=shared]');
+  if (sb) sb.textContent = '共享 ' + S.shared.length;
   if (onPhone()) { S.items = S.shared; renderItems(); renderNow(); }
   else if (S.itemTab === 'shared') renderItems();
 }
@@ -4585,7 +4678,7 @@ function renderFab(free) {
   const f = $('#fab');
   f.classList.toggle('stop', !!free);
   f.querySelector('.fl').textContent = free ? '结束自由排' : '自由排';
-  f.querySelector('.fs').textContent = free ? '还剩 ' + fmt(free.left) : '选素材 · 定遍数 · 定时长';
+  f.querySelector('.fs').textContent = free ? '还剩 ' + fmt(free.left) : '连播编排';
   f.onclick = () => free ? openEnd(free) : openFree();
 }
 /* 运行中：本轮队列（A4）。只在「现在」页、且真的在跑时出现。 */
@@ -4669,15 +4762,44 @@ function freeGapRange(s) {
 }
 const ruleTitle = s => isFree(s) ? '自由排 · ' + ruleHead(s) : (ruleContent(s) || ruleHead(s));
 
+function setSchedFilter(mode) {
+  S.schedFilter = mode;
+  localStorage.ssSchedFilter = mode;
+  renderRules();
+}
+
+function renderSchedFilter(list, onCount) {
+  const bar = $('#schedFilter');
+  if (!bar) return;
+  if (onPhone() || !list.length) { bar.classList.add('hide'); return; }
+  bar.classList.remove('hide');
+  const offCount = list.length - onCount;
+  const opts = [
+    ['all', '全部', list.length],
+    ['enabled', '启用中', onCount],
+    ['disabled', '已停用', offCount],
+  ];
+  bar.innerHTML = opts.map(([id, label, n]) => {
+    const sel = S.schedFilter === id;
+    return `<button class="chip${sel ? ' sel' : ''}" data-sf="${id}" aria-pressed="${sel ? 'true' : 'false'}">` +
+      `<span class="cname">${label}</span><span class="cnt">${n}</span></button>`;
+  }).join('');
+  bar.querySelectorAll('button[data-sf]').forEach(b => {
+    b.onclick = () => setSchedFilter(b.dataset.sf);
+  });
+}
+
 function renderRules() {
   if (onPhone()) {
     $('#schedSub').textContent = '这台手机';
+    $('#schedFilter')?.classList.add('hide');
     $('#ruleList').innerHTML = '<div class="empty"><div class="h">选择远程设备管理定时</div></div>';
     return;
   }
   const box = $('#ruleList'), p = current();
   const list = S.scheds;
   const on = list.filter(s => s.enabled);
+  renderSchedFilter(list, on.length);
   const next = on.map(s => nextFire(s)).filter(f => f && !f.expired)
                  .sort((a, b) => (a.days - b.days) || (a.at - b.at))[0];
   $('#schedSub').textContent = list.length
@@ -4688,8 +4810,17 @@ function renderRules() {
       <button class="btn" style="width:auto;padding:0 18px;height:44px" onclick="openRule()">新建规则</button></div>`;
     return;
   }
+  const shown = S.schedFilter === 'enabled' ? on
+              : S.schedFilter === 'disabled' ? list.filter(s => !s.enabled)
+              : list;
+  if (!shown.length) {
+    const label = S.schedFilter === 'enabled' ? '没有启用中的定时' : '没有已停用的定时';
+    box.innerHTML = `<div class="empty"><div class="h">${label}</div>
+      <button class="btn sec" style="width:auto;padding:0 18px;height:42px" onclick="setSchedFilter('all')">查看全部规则（${list.length}）</button></div>`;
+    return;
+  }
   box.innerHTML = '';
-  for (const s of list) {
+  for (const s of shown) {
     const f = nextFire(s), [lt, lk] = lastRunLine(s.id);
     // 停用是用户自己按的，不是「不会再响」那种坏消息
     const [bt, bk] = s.enabled ? ruleBadge(s, f, p) : ['已停用', ''];
