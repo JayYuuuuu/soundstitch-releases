@@ -8,7 +8,10 @@
 <meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme:light)">
 <meta name="theme-color" content="#000000" media="(prefers-color-scheme:dark)">
 <link rel="manifest" href="./manifest.webmanifest">
+<link rel="icon" href="./icon-192.png" type="image/png">
 <link rel="apple-touch-icon" href="./icon-192.png">
+<link rel="preconnect" href="https://baihe.yujiev.com:54812" crossorigin>
+<link rel="dns-prefetch" href="https://baihe.yujiev.com:54812">
 <title>声拼控制台</title>
 <style>
 /* 令牌来自设计稿 A10「组件规格 · 实现事实源」。改样式先改这里，别在选择器里写死值。 */
@@ -1708,7 +1711,10 @@ const S = {
   audio: null, auditioning: null, auditionErr: '', auditionErrID: null, auditionTimer: null,
   localAudition: null,
   devTarget: null, compact: false, endMode: null, openHist: null, itemSig: null,
-  authAt: 0, uid: localStorage.ssUid || '', fish: null, spk: null, spkBusy: false,
+  chipsSig: null, barsSig: null, eviSig: null, pinsoundHTML: null, pinoutHTML: null, fqHTML: null,
+  itemsDataSig: null, logSig: null,
+  authAt: 0, authReady: null, bootSyncAt: 0, rtConnectedOnce: false,
+  uid: localStorage.ssUid || '', fish: null, spk: null, spkBusy: false,
   sharedStatus: '', sharedLoad: null,
   /* 素材栏的视图状态：分类、收藏（id 表）、最近播过（id 队列，新的在前） */
   cat: localStorage.ssCat || 'all', fav: readLS('ssFav', {}), recent: readLS('ssRecent', []),
@@ -1809,7 +1815,8 @@ function phonePlay(it) {
 }
 function renderPhone(p) {
   const f = phoneFree(), a = phone.audio, playing = p.state === 'playing';
-  $('#bars').replaceChildren();
+  if (S.barsSig !== '') { $('#bars').replaceChildren(); S.barsSig = ''; }
+  S.pinsoundHTML = S.pinoutHTML = S.eviSig = null;
   $('#pintitle').textContent = f ? f.list[f.index].name : (p.currentName || '选一条素材播放');
   if (!S.seekHeld) $('#pinsub').textContent = timeRead(p.position, p.duration);
   renderSeek(p, p.position, p.duration);
@@ -1996,7 +2003,9 @@ function authGone(msg) {
   dropTake(); $('#mSpeak').classList.add('hide');
   knownVoiceSpeaker = ''; ++outputScan;
   clearPhone(); S.sharedLoad = null; S.sharedStatus = ''; S.shared = []; if (onPhone()) S.items = [];
-  S.token = ''; localStorage.removeItem('ssToken');
+  S.token = ''; S.sel = null; localStorage.removeItem('ssToken');
+  S.authReady = null; S.rtConnectedOnce = false;
+  S.chipsSig = S.barsSig = S.eviSig = S.pinsoundHTML = S.pinoutHTML = S.fqHTML = S.itemsDataSig = S.logSig = null;
   if (S.es) { S.es.close(); S.es = null; }
   showLogin(msg || '登录过期，重新登录一次');
 }
@@ -2004,11 +2013,27 @@ function authGone(msg) {
 /* ---------- 启动 ---------- */
 async function start() {
   if (!S.token) return showLogin();
+  // 🔴 验票与拉设备、素材、定时、实时通道并行发起，消除串行等待；
+  // 仍以 ensureAuth(true) 作闸门，401 必进 authGone()，绝不把过期令牌画成「还没有设备」。
+  const authP = ensureAuth(true);
+  S.authReady = authP;
+  S.bootSyncAt = Date.now();
+  S.rtConnectedOnce = false;
+  const savedSel = localStorage.ssSel;
+  const specSel = savedSel && savedSel !== PHONE_ID ? savedSel : null;
+  if (specSel && !S.sel) S.sel = specSel;
+
+  const playersP = api('/api/collections/ss_players/records?perPage=50&sort=created');
+  if (specSel) {
+    loadItems().catch(() => {});
+    loadScheds().catch(() => {});
+  }
+  loadShared().catch(() => {});
+  connectRealtime();
+
   try {
-    await ensureAuth(true);   // 🔴 先验票再干活：空列表分不清「没设备」和「没登录」
-    await loadPlayers();
-    connectRealtime();
-    loadShared().catch(() => {});
+    const [, r] = await Promise.all([authP, playersP]);
+    applyPlayers(r.items || [], { prefetchedFor: specSel });
   } catch (e) {
     // 令牌过期说人话，别翻译成「账号或密码不对」——那会让人去改密码。
     if (e.status === 401) return authGone();
@@ -2016,9 +2041,8 @@ async function start() {
   }
 }
 
-async function loadPlayers() {
-  const r = await api('/api/collections/ss_players/records?perPage=50&sort=created');
-  S.players = r.items || [];
+function applyPlayers(list, opts = {}) {
+  S.players = list;
   sortPlayers();
   if (!onPhone() && !S.players.find(p => p.id === S.sel)) {
     // 上次选的那台 > 第一台在线的 > 第一台。按名字排，离线几个月的老机器常排在
@@ -2029,19 +2053,29 @@ async function loadPlayers() {
   }
   notePos(current());
   renderChips(); renderNow();
-  if (S.sel) { loadItems(); loadScheds(); }
+  if (S.sel && S.sel !== opts.prefetchedFor) { loadItems(); loadScheds(); }
+}
+
+async function loadPlayers() {
+  const r = await api('/api/collections/ss_players/records?perPage=50&sort=created');
+  if (!S.token) return;
+  applyPlayers(r.items || []);
 }
 
 /* 🔴 按显示名排，不按 `updated`。updated 是心跳时间（播放中 5 秒动一次），
    照它排的话胶囊顺序自己一直换位置，正要点的那枚在手指底下跑掉。
    数字感知比较，让 Air13 排在 Air15 前面；两端同一套规则。 */
+const PLAYER_COLLATOR = new Intl.Collator('zh', { numeric: true });
 function sortPlayers() {
-  const coll = new Intl.Collator('zh', { numeric: true });
-  S.players.sort((a, b) => coll.compare(deviceName(a), deviceName(b)) || coll.compare(a.id, b.id));
+  S.players.sort((a, b) => PLAYER_COLLATOR.compare(deviceName(a), deviceName(b)) || PLAYER_COLLATOR.compare(a.id, b.id));
 }
 
 /* ---------- 设备胶囊（A7）---------- */
 function renderChips() {
+  const sig = `${S.token ? 1 : 0}|${S.sel || ''}|${acctName()}|` +
+    S.players.map(p => `${p.id}:${deviceName(p)}:${p.name || ''}:${isLive(p) ? 1 : 0}:${isWaking(p) ? 1 : 0}:${p.appVersion || ''}`).join(',');
+  if (sig === S.chipsSig) return;
+  S.chipsSig = sig;
   const box = $('#devbar');
   box.innerHTML = '';
   for (const p of S.players) {
@@ -2054,7 +2088,8 @@ function renderChips() {
                   (note ? `<span class="cnote">${note}</span>` : '');
     b.setAttribute('aria-pressed', String(p.id === S.sel));
     b.title = `${p.name || ''} · v${p.appVersion || '?'}`;
-    b.onclick = () => p.id === S.sel ? openDevSheet(p) : select(p.id);
+    const pid = p.id;
+    b.onclick = () => pid === S.sel ? openDevSheet(S.players.find(x => x.id === pid) || p) : select(pid);
     box.appendChild(b);
   }
   if (S.token) {
@@ -2104,7 +2139,7 @@ function select(id) {
   FP.pick = [];
   $('#itemScroll').scrollTop = 0; setPin(false);
   S.sel = id; localStorage.ssSel = id; S.items = []; S.scheds = []; S.runs = []; S.selItem = null;
-  S.openRow = null; S.pos = null; S.itemSig = null;
+  S.openRow = null; S.pos = null; S.itemSig = null; S.itemsDataSig = null; S.fqHTML = null; S.logSig = null;
   syncPhoneMode();
   renderChips(); renderNow(); renderItems(); renderRules(); renderLog();
   loadItems(); loadScheds();
@@ -2113,6 +2148,14 @@ function select(id) {
 /* 横条：只在选中的设备上出现，一行结论带数字，原因进 tip（A7）。 */
 function renderBars() {
   const p = current(), box = $('#bars');
+  const miss = p ? missingFeatures(p) : [];
+  const top = miss.length ? miss.reduce((a, b) => atLeast(b.min, a.min) ? b : a, miss[0]) : null;
+  const sig = !p ? '' : [
+    p.id, deviceName(p), isLive(p) ? 1 : 0, isWaking(p) ? 1 : 0,
+    p.lastSeen || '', p.appVersion || '', miss.length, top ? top.min : ''
+  ].join('|');
+  if (sig === S.barsSig) return;
+  S.barsSig = sig;
   box.innerHTML = '';
   if (!p) return;
   if (!isLive(p) && !isWaking(p)) {
@@ -2123,9 +2166,7 @@ function renderBars() {
     box.innerHTML = `<div class="bar warn"><span class="spinner"></span>
       <span class="grow ell">${esc(deviceName(p))} 连接中 · 机器刚醒</span></div>`;
   }
-  const miss = missingFeatures(p);
-  if (miss.length) {
-    const top = miss.reduce((a, b) => atLeast(b.min, a.min) ? b : a, miss[0]);
+  if (top) {
     const d = document.createElement('div');
     d.className = 'bar warn';
     d.innerHTML = `<span class="grow ell">${esc(top.name)}${miss.length > 1 ? ` 等 ${miss.length} 项` : ''
@@ -2197,7 +2238,7 @@ function renderNow() {
   const free = liveFree();
   const title = $('#pintitle'), sub = $('#pinsub'), evi = $('#evi');
   if (!p) { title.textContent = '还没有设备'; sub.textContent = '在 Mac 上打开「连接控制端」';
-            evi.className = 'badge mut'; evi.textContent = '—'; $('#bPlay').disabled = true;
+            S.eviSig = null; evi.className = 'badge mut'; evi.textContent = '—'; $('#bPlay').disabled = true;
             renderSeek(null, 0, 0); return; }
 
   // 🔴 列表的高亮读的是 `p.currentItem`，而列表只在「清单本身变了」时才重绘
@@ -2224,22 +2265,28 @@ function renderNow() {
     const map = { pending: ['下发中', 'mut', 1], slow: ['未回应', 'warn', 1],
                   fail: [S.failMsg || '失败', 'bad', 0], done: [S.doneMsg, 'ok', 0] };
     const [t, k, sp] = map[S.cmd] || ['', 'mut', 0];
-    evi.className = 'badge ' + k;
-    evi.innerHTML = (sp ? '<span class="spinner" style="width:12px;height:12px"></span>' : '') +
-                    esc(t.length > 22 ? t.slice(0, 21) + '…' : t);
-    evi.title = t;
+    const esig = `c|${k}|${sp}|${t}`;
+    if (esig !== S.eviSig) {
+      S.eviSig = esig;
+      evi.className = 'badge ' + k;
+      evi.innerHTML = (sp ? '<span class="spinner" style="width:12px;height:12px"></span>' : '') +
+                      esc(t.length > 22 ? t.slice(0, 21) + '…' : t);
+      evi.title = t;
+    }
   } else if (!isLive(p)) {
-    evi.className = 'badge mut'; evi.textContent = isWaking(p) ? '连接中' : '状态未知'; evi.title = '';
+    const t = isWaking(p) ? '连接中' : '状态未知';
+    const esig = `o|${t}`;
+    if (esig !== S.eviSig) { S.eviSig = esig; evi.className = 'badge mut'; evi.textContent = t; evi.title = ''; }
   } else if (p.state === 'idle') {
-    evi.className = 'badge mut'; evi.textContent = '空闲'; evi.title = '还没装载任何成品';
+    if (S.eviSig !== 'idle') { S.eviSig = 'idle'; evi.className = 'badge mut'; evi.textContent = '空闲'; evi.title = '还没装载任何成品'; }
   } else {
     // 🔴 徽标只说**状态词**，次数和「多久前」在下面 pinmeta 那一行——两处印同一句话
     // 会把标题挤没，而屏幕上重复一遍并不多给任何信息。压缩态没有 pinmeta，
     // 那时才由徽标把数字带上。
     const [t, k] = soundBadge(p, S.compact);
-    evi.className = 'badge ' + k;
-    evi.textContent = t;
-    evi.title = soundVerdict(p)[0] + (p.note ? ' · ' + p.note : '');
+    const tip = soundVerdict(p)[0] + (p.note ? ' · ' + p.note : '');
+    const esig = `s|${k}|${t}|${tip}`;
+    if (esig !== S.eviSig) { S.eviSig = esig; evi.className = 'badge ' + k; evi.textContent = t; evi.title = tip; }
   }
 
   // 传输
@@ -2251,17 +2298,19 @@ function renderNow() {
   // 🔴 停顿期间播放器停在末尾，state 报的是「已播完」——而它其实是在等下一段。
   // 屏幕上唯一说「现在怎么回事」的就是这一行，不接住的话「停顿中」和「卡住了」
   // 长得一模一样，而这正是排了停顿之后最常出现的那一刻。
-  $('#pinsound').innerHTML = free
+  const soundHTML = free
     ? (free.gapping
         ? `停顿中 · 还剩 ${fmt(free.gapLeft)} · 下一个 ${esc(free.next.name)}`
         : `${free.order === 'rand' ? '随机' : '轮播'} · 第 <b>${free.lap + 1}</b> 轮 · 剩 ${fmt(free.left)}`)
     : n > 0 ? `已响 <b>${n}</b> 次${since >= 0 ? ' · ' + ago(since) : ''}`
       : ended(p) ? '已播完' : playing ? '等待出声' : '未在播放';
+  if (soundHTML !== S.pinsoundHTML) { S.pinsoundHTML = soundHTML; $('#pinsound').innerHTML = soundHTML; }
   const out = p.outputDevice;
-  $('#pinout').innerHTML = out
+  const outHTML = out
     ? `${out.bluetooth ? '蓝牙音箱' : esc(out.transport || '输出')} · ${esc(out.name)}
        <span style="color:var(--accent)">切换</span>`
     : '<span style="color:var(--t3)">没有输出设备信息</span>';
+  if (outHTML !== S.pinoutHTML) { S.pinoutHTML = outHTML; $('#pinout').innerHTML = outHTML; }
   renderVol(p);
   $('#bRestHold').classList.toggle('hide', !hasLegacyHold(p));
   if (!$('#mTone').classList.contains('hide')) renderTone();   // 设备上下线 / 升级了要跟着变
@@ -2502,12 +2551,16 @@ function fail(msg) {
 
 /* ---------- 成品清单（A2）---------- */
 async function loadItems() {
-  if (!S.sel || onPhone()) return;
+  if (!S.token || !S.sel || onPhone()) return;
   const target = S.sel;
   const r = await api('/api/collections/ss_items/records?perPage=200&sort=-created&filter=' +
                       encodeURIComponent(`player='${S.sel}'`));
-  if (target !== S.sel) return;
-  S.items = r.items || [];
+  if (!S.token || target !== S.sel) return;
+  const next = r.items || [];
+  const sig = target + ':' + next.map(i => `${i.id}|${i.name}|${i.duration}|${i.fileSize}|${i.localPath || ''}`).join(',');
+  S.items = next;
+  if (sig === S.itemsDataSig) return;
+  S.itemsDataSig = sig;
   renderItems();
 }
 /* 🔴 生成的音效只有零点几秒，`m:ss` 会把它们**全部**读成 0:00 ——
@@ -4539,7 +4592,7 @@ function renderFab(free) {
 function renderFreeQueue(free) {
   const box = $('#itemList');
   const old = $('#fq');
-  if (!free) { if (old) old.remove(); return; }
+  if (!free) { S.fqHTML = null; if (old) old.remove(); return; }
   const html = `<div id="fq" style="margin-bottom:12px">
     <div class="secthead" style="margin-bottom:7px"><span class="t">本轮队列 · ${free.list.length} 条</span>
       <span class="ln"></span><span class="n">下一个 ${esc(free.next.name)}</span></div>
@@ -4552,6 +4605,8 @@ function renderFreeQueue(free) {
             : free.gapping ? '停顿 ' + fmt(free.gapLeft)
             : fmt(free.offset) + '/' + fmt(free.play)}</div>
       </div>`).join('')}</div></div>`;
+  if (old && html === S.fqHTML) return;
+  S.fqHTML = html;
   if (old) old.outerHTML = html; else box.insertAdjacentHTML('afterbegin', html);
 }
 function openEnd(free) {
@@ -4580,15 +4635,16 @@ $('#endAfter').onclick = async () => {
  * 定时（A5）
  * ============================================================ */
 async function loadScheds() {
-  if (!S.sel || onPhone()) return;
+  if (!S.token || !S.sel || onPhone()) return;
   const target = S.sel;
   const who = encodeURIComponent(`player='${S.sel}'`);
   const [a, b] = await Promise.all([
     api('/api/collections/ss_schedules/records?perPage=100&sort=-created&filter=' + who),
     api('/api/collections/ss_runs/records?perPage=200&sort=-created&filter=' + who).catch(() => ({ items: [] })),
   ]);
-  if (S.sel !== target) return;
+  if (!S.token || S.sel !== target) return;
   S.scheds = a.items || []; S.runs = b.items || [];
+  S.logSig = null;
   renderRules(); renderLog(); renderNow();
 }
 
@@ -4970,12 +5026,20 @@ function renderPick() {
  * 日志（A6）：只有定时执行 —— 手动点播不写 ss_runs
  * ============================================================ */
 function renderLog() {
+  const p = current();
+  const today = cnParts(new Date()).date;
+  const sig = onPhone()
+    ? 'phone'
+    : `${S.sel || ''}|${S.logRule}|${today}|${reportsRuns(p) ? 1 : 0}|${p?.appVersion || ''}|` +
+      `${S.scheds.length}:${S.scheds[0]?.updated || ''}|${S.runs.length}:${S.runs[0]?.id || ''}:${S.runs[0]?.updated || ''}`;
+  if (sig === S.logSig) return;
+  S.logSig = sig;
   if (onPhone()) {
     $('#logFilter').replaceChildren();
     $('#logList').innerHTML = '<div class="empty"><div class="h">选择远程设备查看定时日志</div></div>';
     return;
   }
-  const box = $('#logList'), bar = $('#logFilter'), p = current();
+  const box = $('#logList'), bar = $('#logFilter');
   const named = S.scheds;
   bar.classList.toggle('hide', named.length < 3);
   bar.innerHTML = named.length >= 3 ? [{ id: '', t: '全部' }]
@@ -5006,7 +5070,6 @@ function renderLog() {
     if (!days.has(d)) days.set(d, []);
     days.get(d).push(t);
   }
-  const today = cnParts(new Date()).date;
   const yest = cnParts(new Date(Date.now() - 86400000)).date;
   box.innerHTML = [...days].map(([d, ts]) => {
     const n = ts.filter(t => t.end).reduce((a, t) => a + (t.end.soundCount || 0), 0);
@@ -5042,18 +5105,31 @@ $$('nav button').forEach(b => b.onclick = () => setTab(b.dataset.tab));
 /* ---------- 实时 ---------- */
 /* EventSource 不能自定义请求头，也不需要：PocketBase 的 SSE 连接本身匿名，
  * 认证靠随后那个带 Authorization 的订阅 POST 绑定 clientId。这也是它能跨域的原因。 */
+function debounceRefresh(fn, ms = 150) {
+  let t = null;
+  return () => { clearTimeout(t); t = setTimeout(() => { t = null; fn(); }, ms); };
+}
+const sseLoadItems = debounceRefresh(() => { if (S.sel) loadItems().catch(() => {}); });
+const sseLoadScheds = debounceRefresh(() => { if (S.sel) loadScheds().catch(() => {}); });
+const sseLoadShared = debounceRefresh(() => { loadShared().catch(() => {}); });
+
 function connectRealtime() {
   if (S.es) S.es.close();
   const es = new EventSource(S.url + '/api/realtime');
   S.es = es;
   es.addEventListener('PB_CONNECT', async ev => {
     S.retries = 0;
+    if (S.authReady) { try { await S.authReady; } catch { return; } }
+    if (!S.token || S.es !== es) return;
     await api('/api/realtime', { method: 'POST', body: JSON.stringify({
       clientId: JSON.parse(ev.data).clientId,
       subscriptions: ['ss_players', 'ss_items', 'ss_schedules', 'ss_runs', 'ss_shared', 'ss_commands'] }) });
     // 🔴 重连之后必须重新拉一遍：订阅只保证「从现在起」的事件，断开期间发生的
     // 一切没有补发。手机上这是常态不是意外——PWA 一进后台连接就断。
-    refreshAll();
+    // 刚冷启动连上且 3 秒内已全量拉过时跳过这一次，避免启动时把全套接口打两遍。
+    const firstFastBoot = !S.rtConnectedOnce && (Date.now() - S.bootSyncAt < 3000);
+    S.rtConnectedOnce = true;
+    if (!firstFastBoot) refreshAll();
   });
   es.addEventListener('ss_players', ev => {
     const { action, record } = JSON.parse(ev.data);
@@ -5064,10 +5140,10 @@ function connectRealtime() {
     sortPlayers(); notePos(current());
     renderChips(); renderNow();
   });
-  es.addEventListener('ss_items', () => { if (S.sel) loadItems(); });
-  es.addEventListener('ss_shared', () => loadShared().catch(() => {}));
-  es.addEventListener('ss_schedules', () => { if (S.sel) loadScheds(); });
-  es.addEventListener('ss_runs', () => { if (S.sel) loadScheds(); });
+  es.addEventListener('ss_items', sseLoadItems);
+  es.addEventListener('ss_shared', sseLoadShared);
+  es.addEventListener('ss_schedules', sseLoadScheds);
+  es.addEventListener('ss_runs', sseLoadScheds);
   // 指令回执：Mac 一写 done/failed 徽标当场就变，不必等下一拍轮询。
   // 🔴 收到的是全账号的指令（PB 的 realtime filter 实测不生效），自己核对 id。
   es.addEventListener('ss_commands', ev => {
@@ -5078,22 +5154,28 @@ function connectRealtime() {
 }
 function refreshAll() {
   if (!S.token) return;
+  // loadPlayers() 拿到列表后会自动拉当前设备的素材和定时，这里不再重复调 loadScheds()
   loadPlayers().catch(() => {});
   loadShared().catch(() => {});
-  if (S.sel) loadScheds().catch(() => {});
 }
 /* 🔴 每一拍都先验票。空列表不会报错（见 refreshAuth 那段），所以「还在不在线上」
  * 这件事只能主动去问；顺带续期，令牌因此永远走不到 7 天那条线。 */
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) return;
+  if (S.tab === 'now') renderNow();
   ensureAuth().catch(onAuthErr);
   refreshAll();
 });
-setInterval(() => { ensureAuth().catch(onAuthErr); refreshAll(); }, 45000);
+setInterval(() => {
+  if (document.hidden || !S.token) return;
+  ensureAuth().catch(onAuthErr);
+  refreshAll();
+}, 45000);
 
 /* 1 秒一拍：播放中的进度是本地推进的（见 shownPosition）。 */
 let uiTick = 0;
 setInterval(() => {
+  if (document.hidden) return;
   if (S.tab === 'now') renderNow();
   if (++uiTick % 5 === 0) {
     renderChips();
@@ -5112,7 +5194,22 @@ document.addEventListener('touchend', e => {
   lastTap = now;
 }, { passive: false });
 
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
+if ('serviceWorker' in navigator) {
+  const hadSwController = !!navigator.serviceWorker.controller;
+  const swBootAt = Date.now();
+  let swReloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadSwController || swReloaded) return;
+    // 刚打开页面（4 秒内）且没有弹层、没有在播手机音频、没有在发指令时静默切到新版
+    const busy = !!document.querySelector('.mask:not(.hide)') ||
+                 (phone.audio && !phone.audio.paused) || S.cmd !== 'idle';
+    if (Date.now() - swBootAt < 4000 && !busy) {
+      swReloaded = true;
+      location.reload();
+    }
+  });
+  navigator.serviceWorker.register('./sw.js').catch(() => {});
+}
 setTab('now');
 renderChips();   // 账号胶囊在第一次请求回来之前就该在
 start();
