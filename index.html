@@ -310,6 +310,16 @@ input,textarea{font:inherit;color:inherit}
 .voice-field label{color:var(--t2);font-weight:600;white-space:nowrap}
 .voice-field select{flex:1;min-width:0;font-family:inherit;color:var(--t1);color-scheme:light dark}
 .voice-field select:disabled{color:var(--t2)}
+.speak-opt{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;
+           min-height:46px;padding:8px 12px 8px 14px;border-radius:12px;
+           background:var(--card);border:.5px solid var(--line2);text-align:left;
+           transition:border-color var(--mo1) var(--ease),background-color var(--mo1) var(--ease)}
+.speak-opt[aria-checked="true"]{border-color:color-mix(in srgb,var(--ok) 45%,var(--line2))}
+.speak-opt:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.speak-opt[disabled]{opacity:.55;cursor:default}
+.speak-opt .opt-l{display:flex;flex-direction:column;gap:1px;min-width:0}
+.speak-opt .opt-t{font-size:14px;font-weight:600;color:var(--t1)}
+.speak-opt .opt-s{font-size:12px;color:var(--t2)}
 /* 标签胶囊：点一下插到光标处。🔴 用按钮说话，不用一段说明文字讲「你可以打
    [angry]」—— 需要靠文字才看得懂的功能是交互设计出了问题。 */
 .tagrow{display:flex;flex-wrap:wrap;gap:6px}
@@ -391,13 +401,19 @@ main{flex:1;min-height:0;display:flex;flex-direction:column}
         padding:8px 14px 4px;scrollbar-width:none}
 .catbar::-webkit-scrollbar{display:none}
 .catbar .chip{height:31px;padding:0 12px;flex:none}
-/* 定时筛选项（复用 .chip 强选中态） */
-.filterbar{display:flex;gap:8px;overflow:auto hidden;touch-action:pan-x;flex:none;
-           padding:10px 14px 2px;scrollbar-width:none}
+/* 定时筛选项（状态胶囊 + 单次/循环分段） */
+.sched-filters{display:flex;flex-direction:column;gap:8px;padding:10px 14px 2px;flex:none}
+.filterbar{display:flex;gap:7px;overflow:auto hidden;touch-action:pan-x;flex:none;scrollbar-width:none}
 .filterbar::-webkit-scrollbar{display:none}
-.filterbar .chip{height:32px;padding:0 13px;flex:none}
+.filterbar .chip{height:31px;padding:0 12px;flex:none}
 .filterbar .chip .cnt{font-family:var(--mono);font-size:11.5px;opacity:.72;font-variant-numeric:tabular-nums}
 .filterbar .chip.sel .cnt{opacity:.9;color:#fff}
+.sched-type{width:100%}
+.sched-type>button{flex:1;gap:5px;padding:0 8px}
+.sched-type .cnt{font-family:var(--mono);font-size:11px;opacity:.72;font-variant-numeric:tabular-nums}
+.sched-type>button.on .cnt{opacity:.9}
+.sched-group{display:flex;flex-direction:column;gap:10px}
+.sched-group+.sched-group{margin-top:6px}
 .search{height:36px;border-radius:11px;background:var(--fill);display:flex;align-items:center;
         gap:8px;padding:0 12px;flex:none}
 .search input{flex:1;min-width:0;border:0;background:none;outline:none;font-size:14px}
@@ -559,7 +575,7 @@ nav .ni svg{width:19px;height:19px;display:block}
 .vd.mut{color:var(--t2)}
 
 /* 手机从共享库整段播放。只针对远程设备的操作不出现在这个目标下。 */
-.phone-mode #itemTabs [data-t=shared], .phone-mode #bAdd, .phone-mode #bNewRule, .phone-mode #schedFilter,
+.phone-mode #itemTabs [data-t=shared], .phone-mode #bAdd, .phone-mode #bNewRule, .phone-mode #schedFilters,
 .phone-mode #forgePullRow, .phone-mode #speakPullRow, .phone-mode #bToneOpen,
 .phone-mode #fpSave, .phone-mode #itemMenuBtns button:not(:nth-child(2)):not(:nth-child(3)){display:none!important}
 .phone-mode #itemTabs {background:none;padding:0}
@@ -687,7 +703,10 @@ body.phone-mode #pinout {cursor:default}
               color:#fff;font-size:22px;font-weight:400;display:flex;align-items:center;justify-content:center;
               box-shadow:0 4px 12px rgba(26,92,255,.3)">+</button>
     </div>
-    <div class="filterbar" id="schedFilter" role="group" aria-label="定时筛选"></div>
+    <div class="sched-filters" id="schedFilters">
+      <div class="filterbar" id="schedFilter" role="group" aria-label="定时状态筛选"></div>
+      <div class="seg sched-type" id="schedType" role="group" aria-label="定时类型筛选"></div>
+    </div>
     <div class="pad scroll" id="schedScroll" style="flex:1;min-height:0;padding-top:10px;padding-bottom:120px">
       <div id="ruleList" style="display:flex;flex-direction:column;gap:10px"></div>
     </div>
@@ -823,6 +842,13 @@ body.phone-mode #pinout {cursor:default}
       <div class="tagrow"><button class="mini acc" id="bSpeakAi">骂回去</button><button class="mini acc" id="bSpeakTag">加语气</button></div>
       <div class="tagrow" id="speakTags"></div>
       <div class="seg wide" id="speakSpeed"></div>
+      <button type="button" class="speak-opt" id="speakStutterRow" role="switch" aria-checked="false">
+        <span class="opt-l">
+          <span class="opt-t">结巴模式</span>
+          <span class="opt-s">合成时自动加卡壳停顿，原文和名称不变</span>
+        </span>
+        <span class="sw" id="speakStutterSw" aria-hidden="true"><i></i></span>
+      </button>
       <!-- 🔴 试听在**这台设备**上响，音频还在浏览器手里，谁的盘上都没有。
            关掉弹窗它就没了 —— 这正是「只是想试试」该有的结局。 -->
       <label class="hide" id="voiceOutputRow" style="display:grid;gap:5px">
@@ -1789,7 +1815,11 @@ const S = {
   sharedStatus: '', sharedLoad: null,
   /* 素材栏的视图状态：分类、收藏（id 表）、最近播过（id 队列，新的在前）、定时筛选 */
   cat: localStorage.ssCat || 'all', fav: readLS('ssFav', {}), recent: readLS('ssRecent', []),
-  schedFilter: ['all', 'enabled', 'disabled'].includes(localStorage.ssSchedFilter) ? localStorage.ssSchedFilter : 'all',
+  schedFilter: (() => {
+    const v = localStorage.ssSchedFilter === 'enabled' ? 'active' : localStorage.ssSchedFilter;
+    return ['all', 'active', 'ended', 'disabled'].includes(v) ? v : 'all';
+  })(),
+  schedType: ['all', 'loop', 'once'].includes(localStorage.ssSchedType) ? localStorage.ssSchedType : 'all',
 };
 
 /* 手机是当前页面的播放目标，不在远程设备表登记。媒体只在用户点播后读取。 */
@@ -3183,6 +3213,7 @@ async function openSpeak() {
   S.dsSeed = ''; S.dsOut = '';
   renderSpeakTags();
   renderSpeakSpeed();
+  renderSpeakStutter();
   const select = $('#speakVoice');
   select.replaceChildren(new Option('正在载入音色…'));
   const loading = S.speakVoiceLoad = loadSpeakVoices();
@@ -3233,6 +3264,7 @@ function speakCount() {
   const has = !!S.spk;
   const saving = S.spkBusy && has;
   $('#speakVoice').disabled = saving || !!S.speakVoiceLoad;
+  $('#speakStutterRow').disabled = saving;
   $('#speakText').readOnly = saving;
   $('#speakCancel').disabled = saving;
   el.className = 'concl ' + (n > SPEAK_MAX ? 'bad' : 'mut');
@@ -3305,6 +3337,86 @@ function renderSpeakSpeed() {
     };
   }
   [...box.children].forEach(b => b.classList.toggle('on', Number(b.dataset.v) === S.speakSpeed));
+}
+/* 结巴模式：实测 Fish Audio S2 按字朗读过准，单靠口吃音色或标签不会自己结巴；
+   必须在合成前给文字加上停顿与重复节奏，同时保持输入框原话和保存文件名不变。 */
+const STUTTER_PAIR_START = /^(我们|你们|他们|她们|大家|楼上|楼下|这个|那个|这样|那样|真的|不要|不能|别再|怎么|什么|为什么|半夜|天天|每天|已经|一直|麻烦|请问|拜托|实在|根本|到底)/;
+const STUTTER_WEAK = new Set([...'的了呢吗啊吧呀哦嘛着过地得在是和跟把被让给']);
+function stutterSpan(span, seedRef) {
+  const parts = span.split(/([，,。！？!?\n；;：:]+)/);
+  let out = '';
+  let clauseIdx = 0;
+  for (let i = 0; i < parts.length; i += 2) {
+    const body = parts[i] || '';
+    const sep = parts[i + 1] || '';
+    const chars = [...body];
+    const cjkIdx = [];
+    chars.forEach((ch, idx) => { if (/[\u4e00-\u9fff]/.test(ch)) cjkIdx.push(idx); });
+    if (!cjkIdx.length) {
+      const eng = body.replace(/^(\s*)([A-Za-z]{2,})/, (m, ws, w) =>
+        new RegExp(`^${w}[,\\-\\s]+${w}`, 'i').test(body.trim()) ? m : `${ws}${w}-${w.toLowerCase()}`
+      );
+      out += eng + sep;
+      continue;
+    }
+    if (/([\u4e00-\u9fff])[、\-—…\s]+\1/.test(body) || /^\s*([\u4e00-\u9fff])\1{2}/.test(body)) {
+      out += body + sep;
+      clauseIdx++;
+      continue;
+    }
+    const n = cjkIdx.length;
+    if (n === 1 && parts.length > 2) {
+      out += body + sep;
+      clauseIdx++;
+      continue;
+    }
+    const mode = (seedRef.n++) % 4;
+    const firstPos = cjkIdx[0];
+    const head = chars.slice(0, firstPos).join('');
+    const tail = chars.slice(firstPos).join('');
+    const first = chars[firstPos];
+    const pairMatch = tail.match(STUTTER_PAIR_START);
+    let prefixLen = 1;
+    let prefixStr = '';
+    if (pairMatch && (mode === 2 || (clauseIdx > 0 && mode === 3))) {
+      const w = pairMatch[1];
+      prefixLen = [...w].length;
+      prefixStr = `${w}、${w}`;
+    } else if (n <= 2 || mode === 0) {
+      prefixStr = `${first}、${first}、${first}`;
+    } else if (mode === 1 || mode === 3) {
+      prefixStr = `${first}、${first}`;
+    } else {
+      prefixStr = `${first}……${first}`;
+    }
+    const restChars = [...tail].slice(prefixLen);
+    if (n >= 7 && restChars.length >= 4) {
+      const targetStart = Math.max(2, Math.floor(restChars.length * 0.35));
+      const targetEnd = Math.min(restChars.length - 1, Math.floor(restChars.length * 0.78));
+      for (let k = targetStart; k <= targetEnd; k++) {
+        const ch = restChars[k];
+        if (/[\u4e00-\u9fff]/.test(ch) && !STUTTER_WEAK.has(ch) && ch !== restChars[k - 1] && ch !== restChars[k + 1]) {
+          restChars[k] = `${ch}${ch}${ch}`;
+          break;
+        }
+      }
+    }
+    out += head + prefixStr + restChars.join('') + sep;
+    clauseIdx++;
+  }
+  return out;
+}
+function stutterText(text, seed = 0) {
+  const s = String(text || '');
+  if (!s.trim()) return s;
+  const seedRef = { n: Math.max(0, Math.floor(Number(seed) || 0)) };
+  return s.split(/(\[[^\]]*\])/).map((seg, i) => (i % 2 === 1 ? seg : stutterSpan(seg, seedRef))).join('');
+}
+function renderSpeakStutter() {
+  const row = $('#speakStutterRow'), sw = $('#speakStutterSw');
+  if (!row || !sw) return;
+  row.setAttribute('aria-checked', S.speakStutter ? 'true' : 'false');
+  sw.classList.toggle('on', !!S.speakStutter);
 }
 /* 插到**光标处**而不是末尾：标签的用法就是「在这个位置换个说法」，
    官方例句 "I can't believe it [gasp] you actually did it [laugh]" 正是如此。 */
@@ -3780,8 +3892,9 @@ async function speakGenerate() {
   if (!voice) return;
   const { value: voiceId, text: voiceName } = voice;
   const { defaultTag } = voice.dataset;
-  const synthesisText = defaultTag && !text.startsWith(defaultTag) ? defaultTag + text : text;
   const take = (S.spk ? S.spk.take : 0) + 1;
+  const spoken = S.speakStutter ? stutterText(text, take - 1) : text;
+  const synthesisText = defaultTag && !spoken.startsWith(defaultTag) ? defaultTag + spoken : spoken;
   dropTake();
   const request = S.spkRequest = new AbortController();
   S.spkBusy = true; $('#speakErr').classList.add('hide'); speakCount();
@@ -3853,7 +3966,16 @@ S.speakPull = localStorage.ssSpeakPull !== '0';
 // 免得 localStorage 被写坏之后每次合成都带一个 fish 会拒绝的参数。
 S.speakSpeed = SPEAK_SPEEDS.some(([, v]) => v === Number(localStorage.ssSpeakSpeed))
   ? Number(localStorage.ssSpeakSpeed) : 1;
+S.speakStutter = localStorage.ssSpeakStutter === '1';
 S.spk = null; S.spkBusy = false; S.spkRequest = null; S.speakVoiceLoad = null;
+$('#speakStutterRow').onclick = () => {
+  if (S.spkBusy && S.spk) return;
+  S.speakStutter = !S.speakStutter;
+  localStorage.ssSpeakStutter = S.speakStutter ? '1' : '0';
+  dropTake();
+  renderSpeakStutter();
+  speakCount();
+};
 $('#speakPullRow').onclick = () => {
   S.speakPull = !S.speakPull;
   localStorage.ssSpeakPull = S.speakPull ? '1' : '0';
@@ -4762,24 +4884,46 @@ function freeGapRange(s) {
 }
 const ruleTitle = s => isFree(s) ? '自由排 · ' + ruleHead(s) : (ruleContent(s) || ruleHead(s));
 
+const ruleType = s => s.mode === 'once' ? 'once' : 'loop';
+function ruleStatus(s, f) {
+  if (!s.enabled) return 'disabled';
+  if (!f || f.expired) return 'ended';
+  return 'active';
+}
+
 function setSchedFilter(mode) {
   S.schedFilter = mode;
   localStorage.ssSchedFilter = mode;
   renderRules();
 }
+function setSchedType(type) {
+  S.schedType = type;
+  localStorage.ssSchedType = type;
+  renderRules();
+}
+function resetSchedFilters() {
+  S.schedFilter = 'all';
+  S.schedType = 'all';
+  localStorage.ssSchedFilter = 'all';
+  localStorage.ssSchedType = 'all';
+  renderRules();
+}
 
-function renderSchedFilter(list, onCount) {
-  const bar = $('#schedFilter');
-  if (!bar) return;
-  if (onPhone() || !list.length) { bar.classList.add('hide'); return; }
-  bar.classList.remove('hide');
-  const offCount = list.length - onCount;
-  const opts = [
-    ['all', '全部', list.length],
-    ['enabled', '启用中', onCount],
-    ['disabled', '已停用', offCount],
+function renderSchedFilters(entries) {
+  const wrap = $('#schedFilters'), bar = $('#schedFilter'), typeBar = $('#schedType');
+  if (!wrap || !bar || !typeBar) return;
+  if (onPhone() || !entries.length) { wrap.classList.add('hide'); return; }
+  wrap.classList.remove('hide');
+
+  // 状态行按当前类型筛选计数，类型行按当前状态筛选计数，避免点进意料之外的空结果
+  const byType = S.schedType === 'all' ? entries : entries.filter(e => e.type === S.schedType);
+  const statusOpts = [
+    ['all', '全部', byType.length],
+    ['active', '进行中', byType.filter(e => e.status === 'active').length],
+    ['ended', '已结束', byType.filter(e => e.status === 'ended').length],
+    ['disabled', '已停用', byType.filter(e => e.status === 'disabled').length],
   ];
-  bar.innerHTML = opts.map(([id, label, n]) => {
+  bar.innerHTML = statusOpts.map(([id, label, n]) => {
     const sel = S.schedFilter === id;
     return `<button class="chip${sel ? ' sel' : ''}" data-sf="${id}" aria-pressed="${sel ? 'true' : 'false'}">` +
       `<span class="cname">${label}</span><span class="cnt">${n}</span></button>`;
@@ -4787,70 +4931,110 @@ function renderSchedFilter(list, onCount) {
   bar.querySelectorAll('button[data-sf]').forEach(b => {
     b.onclick = () => setSchedFilter(b.dataset.sf);
   });
+
+  const byStatus = S.schedFilter === 'all' ? entries : entries.filter(e => e.status === S.schedFilter);
+  const typeOpts = [
+    ['all', '全部类型', byStatus.length],
+    ['loop', '循环定时', byStatus.filter(e => e.type === 'loop').length],
+    ['once', '单次定时', byStatus.filter(e => e.type === 'once').length],
+  ];
+  typeBar.innerHTML = typeOpts.map(([id, label, n]) => {
+    const sel = S.schedType === id;
+    return `<button class="${sel ? 'on' : ''}" data-st="${id}" aria-pressed="${sel ? 'true' : 'false'}">` +
+      `<span>${label}</span><span class="cnt">${n}</span></button>`;
+  }).join('');
+  typeBar.querySelectorAll('button[data-st]').forEach(b => {
+    b.onclick = () => setSchedType(b.dataset.st);
+  });
+}
+
+function buildRuleCard(s, f, status, p) {
+  const [lt, lk] = lastRunLine(s.id);
+  // 停用是用户自己按的，不是「不会再响」那种坏消息
+  const [bt, bk] = s.enabled ? ruleBadge(s, f, p) : ['已停用', ''];
+  const el = document.createElement('div');
+  el.className = 'rule' + (status === 'active' ? '' : ' offd');
+  const inWin = liveTake(s) && canPause(p) && s.enabled;
+  el.innerHTML = `<div class="body">
+      <div class="top"><div class="ell" style="min-width:0">
+          <div class="nm ell" title="${esc(ruleContent(s))}">${esc(ruleTitle(s))}</div>
+          <div class="when ell" title="${esc(ruleWhen(s))}">${esc(ruleWhen(s))}</div></div>
+        <span class="badge ${({ ok: 'ok', bad: 'bad', bt: 'warn' }[bk]) || 'mut'}">${esc(bt)}</span></div>
+      <div class="strip" title="一天 24 小时里这条规则的真实落点（含波动）；红线是此刻">${
+        stripBlocks(s)}</div>
+      <div class="acts">
+        <button class="btn sm">${s.enabled ? '编辑' : '启用'}</button>
+        <button class="btn sm">${status === 'active' ? '停用' : '删除'}</button>
+        ${inWin ? `<button class="btn sm warn" style="flex:1.3">${
+          isPausedNow(s) ? '继续' : '停这一次'}</button>` : ''}
+      </div></div>
+    <div class="foot ${lk === 'ok' ? 'ok' : lk === 'bad' ? 'bad' : 'mut'}">
+      <span class="ell">${esc(lt)}</span><span style="color:var(--t3);flex:none">最近 12 条 ${
+        S.openHist === s.id ? '⌄' : '›'}</span></div>
+    ${S.openHist === s.id ? histHTML(s.id) : ''}`;
+  const btns = el.querySelectorAll('.acts button');
+  btns[0].onclick = () => s.enabled ? openRule(s) : toggleRule(s, true);
+  btns[1].onclick = () => status === 'active' ? toggleRule(s, false) : delRule(s);
+  if (btns[2]) btns[2].onclick = () => pauseOnce(s);
+  el.querySelector('.foot').onclick = () => openHist(s);
+  return el;
 }
 
 function renderRules() {
   if (onPhone()) {
     $('#schedSub').textContent = '这台手机';
-    $('#schedFilter')?.classList.add('hide');
+    $('#schedFilters')?.classList.add('hide');
     $('#ruleList').innerHTML = '<div class="empty"><div class="h">选择远程设备管理定时</div></div>';
     return;
   }
   const box = $('#ruleList'), p = current();
   const list = S.scheds;
-  const on = list.filter(s => s.enabled);
-  renderSchedFilter(list, on.length);
-  const next = on.map(s => nextFire(s)).filter(f => f && !f.expired)
-                 .sort((a, b) => (a.days - b.days) || (a.at - b.at))[0];
+  const now = new Date();
+  const entries = list.map(s => {
+    const f = nextFire(s, now);
+    return { s, f, type: ruleType(s), status: ruleStatus(s, f) };
+  });
+  const active = entries.filter(e => e.status === 'active');
+  renderSchedFilters(entries);
+  const next = active.map(e => e.f).filter(f => f && !f.expired)
+                     .sort((a, b) => (a.days - b.days) || (a.at - b.at))[0];
   $('#schedSub').textContent = list.length
-    ? `${on.length} 条启用 · 下一次 ${next ? sayWhen(next) : '没有安排'}` : '还没有规则';
+    ? `${active.length} 条进行中 · 下一次 ${next ? sayWhen(next) : '没有安排'}` : '还没有规则';
   if (!list.length) {
     box.innerHTML = `<div class="empty"><div class="h">还没有定时规则</div>
       <div style="font-size:13px;color:var(--t2)">建一条，到点 Mac 会自己响 —— 不需要有人在场</div>
       <button class="btn" style="width:auto;padding:0 18px;height:44px" onclick="openRule()">新建规则</button></div>`;
     return;
   }
-  const shown = S.schedFilter === 'enabled' ? on
-              : S.schedFilter === 'disabled' ? list.filter(s => !s.enabled)
-              : list;
+  const shown = entries.filter(e =>
+    (S.schedFilter === 'all' || e.status === S.schedFilter) &&
+    (S.schedType === 'all' || e.type === S.schedType)
+  );
   if (!shown.length) {
-    const label = S.schedFilter === 'enabled' ? '没有启用中的定时' : '没有已停用的定时';
-    box.innerHTML = `<div class="empty"><div class="h">${label}</div>
-      <button class="btn sec" style="width:auto;padding:0 18px;height:42px" onclick="setSchedFilter('all')">查看全部规则（${list.length}）</button></div>`;
+    const stName = { all: '', active: '进行中的', ended: '已结束的', disabled: '已停用的' }[S.schedFilter] || '';
+    const tpName = { all: '定时规则', loop: '循环定时', once: '单次定时' }[S.schedType] || '定时规则';
+    box.innerHTML = `<div class="empty"><div class="h">没有${stName}${tpName}</div>
+      <button class="btn sec" style="width:auto;padding:0 18px;height:42px" onclick="resetSchedFilters()">查看全部规则（${list.length}）</button></div>`;
     return;
   }
   box.innerHTML = '';
-  for (const s of shown) {
-    const f = nextFire(s), [lt, lk] = lastRunLine(s.id);
-    // 停用是用户自己按的，不是「不会再响」那种坏消息
-    const [bt, bk] = s.enabled ? ruleBadge(s, f, p) : ['已停用', ''];
-    const el = document.createElement('div');
-    el.className = 'rule' + (s.enabled ? '' : ' offd');
-    const inWin = liveTake(s) && canPause(p) && s.enabled;
-    el.innerHTML = `<div class="body">
-        <div class="top"><div class="ell" style="min-width:0">
-            <div class="nm ell" title="${esc(ruleContent(s))}">${esc(ruleTitle(s))}</div>
-            <div class="when ell" title="${esc(ruleWhen(s))}">${esc(ruleWhen(s))}</div></div>
-          <span class="badge ${({ ok: 'ok', bad: 'bad', bt: 'warn' }[bk]) || 'mut'}">${esc(bt)}</span></div>
-        <div class="strip" title="一天 24 小时里这条规则的真实落点（含波动）；红线是此刻">${
-          stripBlocks(s)}</div>
-        <div class="acts">
-          <button class="btn sm">${s.enabled ? '编辑' : '启用'}</button>
-          <button class="btn sm">${s.enabled ? '停用' : '删除'}</button>
-          ${inWin ? `<button class="btn sm warn" style="flex:1.3">${
-            isPausedNow(s) ? '继续' : '停这一次'}</button>` : ''}
-        </div></div>
-      <div class="foot ${lk === 'ok' ? 'ok' : lk === 'bad' ? 'bad' : 'mut'}">
-        <span class="ell">${esc(lt)}</span><span style="color:var(--t3);flex:none">最近 12 条 ${
-          S.openHist === s.id ? '⌄' : '›'}</span></div>
-      ${S.openHist === s.id ? histHTML(s.id) : ''}`;
-    const btns = el.querySelectorAll('.acts button');
-    btns[0].onclick = () => s.enabled ? openRule(s) : toggleRule(s, true);
-    btns[1].onclick = () => s.enabled ? toggleRule(s, false) : delRule(s);
-    if (btns[2]) btns[2].onclick = () => pauseOnce(s);
-    el.querySelector('.foot').onclick = () => openHist(s);
-    box.appendChild(el);
-  }
+  const loops = shown.filter(e => e.type === 'loop');
+  const onces = shown.filter(e => e.type === 'once');
+  const grouped = S.schedType === 'all' && loops.length > 0 && onces.length > 0;
+  const appendGroup = (title, group) => {
+    const wrap = document.createElement('div');
+    wrap.className = 'sched-group';
+    if (grouped) {
+      const h = document.createElement('div');
+      h.className = 'secthead';
+      h.innerHTML = `<span class="t">${title}</span><span class="ln"></span><span class="n">${group.length} 条</span>`;
+      wrap.appendChild(h);
+    }
+    for (const e of group) wrap.appendChild(buildRuleCard(e.s, e.f, e.status, p));
+    box.appendChild(wrap);
+  };
+  if (loops.length) appendGroup('循环定时', loops);
+  if (onces.length) appendGroup('单次定时', onces);
 }
 /* 「顿击 ×2」这种标签：items 里同名相邻重复几次就是几遍。 */
 function countTags(items) {
