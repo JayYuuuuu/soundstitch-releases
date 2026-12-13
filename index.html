@@ -107,7 +107,8 @@ input,textarea{font:inherit;color:inherit}
 .bar.warn{background:rgba(245,158,11,.15);color:var(--warnText);border:1px solid rgba(245,158,11,.25)}
 .bar.gray{background:var(--card);color:var(--t1);border:1px solid var(--line2)}
 .bar .grow{flex:1;min-width:0}
-.bar .act{color:var(--accent);flex:none}
+.bar .act{color:var(--accText);flex:none;white-space:nowrap;padding:4px 2px;font-weight:600}
+.bar .act:active{opacity:.65}
 .spinner{width:14px;height:14px;border-radius:8px;border:2px solid rgba(148,163,184,.35);
          border-top-color:currentColor;animation:spin .8s linear infinite;flex:none}
 
@@ -1113,19 +1114,125 @@ const fmt = s => {
            : `${m}:${String(x).padStart(2, '0')}`;
 };
 
+const API_DEFAULT_TIMEOUT = 10000;
+const API_UPLOAD_TIMEOUT = 60000;
+const API_RETRY_DELAYS = [350, 900, 1800];
+const RETRYABLE_HTTP = new Set([408, 429, 502, 503, 504]);
+
+function isNetworkErr(e) {
+  if (!e) return false;
+  if (e.isNetwork || e.isTimeout) return true;
+  if (e.status && RETRYABLE_HTTP.has(e.status)) return true;
+  if (e.status) return false;
+  if (e.name === 'TypeError') return true;
+  const msg = String(e.message || e);
+  return /load failed|failed to fetch|networkerror|network request failed|timed out|timeout|the internet connection appears to be offline/i.test(msg);
+}
+function humanNetErr(e) {
+  if (!e) return '请求失败，请重试';
+  if (e.isTimeout) return '连接服务器超时，请稍后重试';
+  if (isNetworkErr(e)) {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return '当前手机没有网络连接';
+    if (e.status === 502 || e.status === 503 || e.status === 504) return '服务器暂时不可用，请稍后重试';
+    return '暂时连不上服务器（网络波动）';
+  }
+  return String(e.message || e);
+}
+function linkAbort(outerSignal, timeoutMs) {
+  const ac = new AbortController();
+  let timedOut = false;
+  const onOuter = () => ac.abort(outerSignal.reason);
+  if (outerSignal) {
+    if (outerSignal.aborted) {
+      ac.abort(outerSignal.reason);
+      return { signal: ac.signal, timedOut: () => false, cleanup: () => {} };
+    }
+    outerSignal.addEventListener('abort', onOuter, { once: true });
+  }
+  const timer = timeoutMs > 0 ? setTimeout(() => {
+    timedOut = true;
+    ac.abort(new Error('timeout'));
+  }, timeoutMs) : null;
+  return {
+    signal: ac.signal,
+    timedOut: () => timedOut,
+    cleanup: () => {
+      if (timer) clearTimeout(timer);
+      if (outerSignal) outerSignal.removeEventListener('abort', onOuter);
+    },
+  };
+}
+function waitRetry(ms, outerSignal) {
+  return new Promise((resolve, reject) => {
+    if (outerSignal && outerSignal.aborted) return reject(outerSignal.reason || new DOMException('Aborted', 'AbortError'));
+    const t = setTimeout(() => {
+      if (outerSignal) outerSignal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(t);
+      reject(outerSignal.reason || new DOMException('Aborted', 'AbortError'));
+    };
+    if (outerSignal) outerSignal.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+async function fetchJson(fullUrl, opts = {}) {
+  const { timeout, retries, ...fetchOpts } = opts;
+  const method = String(fetchOpts.method || 'GET').toUpperCase();
+  const form = typeof FormData !== 'undefined' && fetchOpts.body instanceof FormData;
+  const timeoutMs = timeout != null ? timeout : (form ? API_UPLOAD_TIMEOUT : API_DEFAULT_TIMEOUT);
+  const maxRetries = retries != null ? retries : (method === 'GET' || method === 'HEAD' ? 2 : 0);
+  const outerSignal = fetchOpts.signal;
+  let lastErr;
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    const linked = linkAbort(outerSignal, timeoutMs);
+    try {
+      const r = await fetch(fullUrl, { ...fetchOpts, signal: linked.signal });
+      const body = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        // 🔴 状态码要带出去，别只留 message：401 的 message 是一句英文
+        // （"The request requires valid record authorization token."），里面没有 "401"，
+        // 按字符串找状态码会漏，然后把这句英文原样甩到用户脸上。
+        const e = new Error(body.message || `HTTP ${r.status}`);
+        e.status = r.status;
+        if (RETRYABLE_HTTP.has(r.status)) e.isNetwork = true;
+        throw e;
+      }
+      return body;
+    } catch (e) {
+      if (outerSignal && outerSignal.aborted) throw e;
+      if (linked.timedOut()) {
+        const te = new Error('连接服务器超时');
+        te.isNetwork = true;
+        te.isTimeout = true;
+        lastErr = te;
+      } else {
+        if (!e.status && isNetworkErr(e)) e.isNetwork = true;
+        lastErr = e;
+      }
+      const canRetry = attempt < maxRetries && isNetworkErr(lastErr) && lastErr.status !== 401;
+      if (!canRetry) throw lastErr;
+      await waitRetry(API_RETRY_DELAYS[Math.min(attempt, API_RETRY_DELAYS.length - 1)], outerSignal);
+    } finally {
+      linked.cleanup();
+    }
+  }
+  throw lastErr;
+}
+
 async function api(path, opts = {}) {
   // 🔴 FormData 不能写死 Content-Type：boundary 是浏览器自己生成的，
   // 写死一个 application/json 会让上传变成一段服务端读不懂的字节。
   const form = typeof FormData !== 'undefined' && opts.body instanceof FormData;
-  const r = await fetch(S.url + path, { ...opts, headers: {
-    ...(form ? {} : { 'Content-Type': 'application/json' }),
-    ...(S.token ? { Authorization: S.token } : {}), ...(opts.headers || {}) } });
-  const body = await r.json().catch(() => ({}));
-  // 🔴 状态码要带出去，别只留 message：401 的 message 是一句英文
-  // （"The request requires valid record authorization token."），里面没有 "401"，
-  // 按字符串找状态码会漏，然后把这句英文原样甩到用户脸上。
-  if (!r.ok) { const e = new Error(body.message || `HTTP ${r.status}`); e.status = r.status; throw e; }
-  return body;
+  return fetchJson(S.url + path, {
+    ...opts,
+    headers: {
+      ...(form ? {} : { 'Content-Type': 'application/json' }),
+      ...(S.token ? { Authorization: S.token } : {}),
+      ...(opts.headers || {}),
+    },
+  });
 }
 
 /* ---------- 东八区 ----------
@@ -1699,7 +1806,10 @@ async function cmd(action, payload = {}, after = null) {
     if (S.sel !== target) return;
     watch(rec.id, CMD_LIMIT[action] || 8000, after);
     if (action === 'play' && payload.itemId && S.watch) S.watch.playing = payload.itemId;
-  } catch (e) { if (S.sel === target) fail(String(e.message || e)); }
+  } catch (e) {
+    onAuthErr(e);
+    if (S.sel === target) fail(humanNetErr(e));
+  }
 }
 
 /* 🔴 回执走 SSE，轮询退成兜底。
@@ -1800,7 +1910,10 @@ const S = {
   token: localStorage.ssToken || '',
   players: [], items: [], scheds: [], runs: [], shared: [],
   sel: null, selItem: null, tab: 'now', itemTab: 'local', logRule: '',
-  es: null, retries: 0,
+  es: null, retries: 0, rtSubscribed: false, rtLastEventAt: 0,
+  rtReconnectTimer: null, rtWatchdogTimer: null, rtBackoff: 1500,
+  booted: false, bootInFlight: null, bootSeq: 0, bootRetryTimer: null, bootHintTimer: null, bootBackoff: 3000,
+  netState: 'ok', netErr: '', netFailCount: 0, hiddenAt: 0,
   cmd: 'idle', failMsg: '', doneMsg: '', doneTimer: null, cmdTimer: null, failTimer: null,
   watch: null, watchTimer: null,
   openRow: null, q: '', pos: null, volHeld: false, volPending: null,
@@ -1917,7 +2030,7 @@ function phonePlay(it) {
 }
 function renderPhone(p) {
   const f = phoneFree(), a = phone.audio, playing = p.state === 'playing';
-  if (S.barsSig !== '') { $('#bars').replaceChildren(); S.barsSig = ''; }
+  renderBars();
   S.pinsoundHTML = S.pinoutHTML = S.eviSig = null;
   $('#pintitle').textContent = f ? f.list[f.index].name : (p.currentName || '选一条素材播放');
   if (!S.seekHeld) $('#pinsub').textContent = timeRead(p.position, p.duration);
@@ -2048,24 +2161,39 @@ function showLogin(msg) {
   $('#mLogin').classList.remove('hide');
   $('#lgUrl').value = S.url; $('#lgMail').value = localStorage.ssMail || '';
   if (msg) { $('#lgErr').textContent = msg; $('#lgErr').classList.remove('hide'); }
+  else { $('#lgErr').classList.add('hide'); }
 }
-$('#bLogin').onclick = async () => {
+async function submitLogin() {
+  const btn = $('#bLogin');
+  if (btn.disabled) return;
   const url = $('#lgUrl').value.trim().replace(/\/$/, '');
   const identity = $('#lgMail').value.trim(), password = $('#lgPass').value;
   $('#lgErr').classList.add('hide');
+  btn.disabled = true; btn.textContent = '登录中…';
   try {
-    const r = await fetch(url + '/api/collections/ss_users/auth-with-password', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ identity, password }) });
-    const b = await r.json();
+    const b = await fetchJson(url + '/api/collections/ss_users/auth-with-password', {
+      method: 'POST', retries: 1, timeout: 10000,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ identity, password }),
+    });
     if (!b.token) throw new Error(b.message || '账号或密码不对');
     S.url = url; S.token = b.token;
     if (b.record && b.record.id) { S.uid = b.record.id; localStorage.ssUid = b.record.id; }
     localStorage.ssUrl = url; localStorage.ssToken = b.token; localStorage.ssMail = identity;
+    $('#lgPass').value = '';
     $('#mLogin').classList.add('hide');
+    S.booted = false; S.netState = 'ok'; S.netErr = ''; S.netFailCount = 0;
     start();
-  } catch (e) { $('#lgErr').textContent = String(e.message || e); $('#lgErr').classList.remove('hide'); }
-};
+  } catch (e) {
+    const msg = e && e.status === 400 ? '账号或密码不对' : humanNetErr(e);
+    $('#lgErr').textContent = msg;
+    $('#lgErr').classList.remove('hide');
+  } finally {
+    btn.disabled = false; btn.textContent = '登录';
+  }
+}
+$('#bLogin').onclick = submitLogin;
+$('#lgPass').addEventListener('keydown', e => { if (e.key === 'Enter') submitLogin(); });
 
 /* ---------- 令牌：过期不会报错，所以必须自己去问 ----------
  *
@@ -2085,12 +2213,18 @@ $('#bLogin').onclick = async () => {
  * （每次都重新计满 7 天）。于是只要 10 分钟内开过一次控制台，令牌永远走不到过期；
  * 真的连着 7 天没开，也是明明白白一个登录框，不再是凭空消失的设备列表。 */
 async function refreshAuth() {
-  const b = await api('/api/collections/ss_users/auth-refresh', { method: 'POST' });
-  if (b.token) { S.token = b.token; localStorage.ssToken = b.token; }
-  // 上传共享要写 owner，而这是唯一会告诉我们「我是谁」的地方。
-  if (b.record && b.record.id) { S.uid = b.record.id; localStorage.ssUid = b.record.id; }
-  S.authAt = Date.now();
-  return b;
+  if (S.authInFlight) return S.authInFlight;
+  const p = (async () => {
+    const b = await api('/api/collections/ss_users/auth-refresh', { method: 'POST', retries: 2, timeout: 8000 });
+    if (b.token) { S.token = b.token; localStorage.ssToken = b.token; }
+    // 上传共享要写 owner，而这是唯一会告诉我们「我是谁」的地方。
+    if (b.record && b.record.id) { S.uid = b.record.id; localStorage.ssUid = b.record.id; }
+    S.authAt = Date.now();
+    return b;
+  })();
+  S.authInFlight = p;
+  try { return await p; }
+  finally { if (S.authInFlight === p) S.authInFlight = null; }
 }
 /* 距上次成功续期不到 10 分钟就不发请求：45 秒那拍和每次回前台都会叫它。 */
 async function ensureAuth(force) {
@@ -2098,49 +2232,129 @@ async function ensureAuth(force) {
   if (!force && Date.now() - S.authAt < 600000) return;
   await refreshAuth();
 }
-/* 🔴 只有 401 才踢人。断网、NAS 重启都会让请求失败，那时弹登录框
- * 等于让人去输一个根本没错的密码。 */
+function clearNetTimers() {
+  clearTimeout(S.bootRetryTimer); S.bootRetryTimer = null;
+  clearTimeout(S.bootHintTimer); S.bootHintTimer = null;
+  clearTimeout(S.rtReconnectTimer); S.rtReconnectTimer = null;
+  clearTimeout(S.rtWatchdogTimer); S.rtWatchdogTimer = null;
+}
+function markNetOk() {
+  clearTimeout(S.bootRetryTimer); S.bootRetryTimer = null;
+  clearTimeout(S.bootHintTimer); S.bootHintTimer = null;
+  S.bootBackoff = 3000;
+  S.netFailCount = 0;
+  if (S.netState !== 'ok' || S.netErr) {
+    S.netState = 'ok'; S.netErr = '';
+    renderBars();
+  }
+}
+function markNetDegraded(e) {
+  S.netFailCount++;
+  const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+  S.netState = offline ? 'offline' : 'degraded';
+  S.netErr = humanNetErr(e);
+  renderBars();
+  if (!S.booted) renderNow();
+}
+/* 🔴 只有 401 才踢人。断网、NAS 重启、5G 切网波动都会让请求失败，那时弹登录框
+ * 等于让人去输一个根本没错的密码——无论冷启动还是运行中，都严守这条边界。 */
 function onAuthErr(e) { if (e && e.status === 401) authGone(); }
 function authGone(msg) {
+  clearNetTimers();
   dropTake(); $('#mSpeak').classList.add('hide');
   knownVoiceSpeaker = ''; ++outputScan;
   clearPhone(); S.sharedLoad = null; S.sharedStatus = ''; S.shared = []; if (onPhone()) S.items = [];
   S.token = ''; S.sel = null; localStorage.removeItem('ssToken');
-  S.authReady = null; S.rtConnectedOnce = false;
+  S.authReady = null; S.authInFlight = null; S.rtConnectedOnce = false; S.rtSubscribed = false;
+  S.booted = false; S.bootInFlight = null; ++S.bootSeq;
+  S.netState = 'ok'; S.netErr = ''; S.netFailCount = 0;
   S.chipsSig = S.barsSig = S.eviSig = S.pinsoundHTML = S.pinoutHTML = S.fqHTML = S.itemsDataSig = S.logSig = null;
   if (S.es) { S.es.close(); S.es = null; }
   showLogin(msg || '登录过期，重新登录一次');
 }
 
+function scheduleBootRetry() {
+  if (S.booted || !S.token || document.hidden) return;
+  clearTimeout(S.bootRetryTimer);
+  const delay = S.bootBackoff;
+  S.bootBackoff = Math.min(S.bootBackoff * 2, 15000);
+  S.bootRetryTimer = setTimeout(() => {
+    S.bootRetryTimer = null;
+    if (!S.booted && S.token && !document.hidden) bootSync({ reason: 'retry' });
+  }, delay);
+}
+
 /* ---------- 启动 ---------- */
-async function start() {
-  if (!S.token) return showLogin();
-  // 🔴 验票与拉设备、素材、定时、实时通道并行发起，消除串行等待；
-  // 仍以 ensureAuth(true) 作闸门，401 必进 authGone()，绝不把过期令牌画成「还没有设备」。
-  const authP = ensureAuth(true);
-  S.authReady = authP;
+/* 🔴 为什么分两拍启动，而不是冷启动一瞬间把 7 条请求 + SSE 全部甩出去：
+ * ① baihe:54812 若走 HTTP/1.1，Safari 单域最多 6 条连接且 SSE 常占 1 条，冷启动齐发会
+ *    触发多次并发 TLS 握手 + 连接排队；先发 auth-refresh + ss_players（仅 2 条）建好
+ *    连接池，随后再复用 keep-alive 拉素材/定时/共享并建 SSE，又快又稳；
+ * ② auth 未过前绝不建 SSE，彻底消除旧版 S.authReady 失败后 SSE 永远不再订阅的暗坑；
+ * ③ 网络波动（Load failed / 超时 / 502）绝不弹登录框，而是原位自动重试 + 非阻塞横条。 */
+function bootSync(opts = {}) {
+  if (!S.token) { showLogin(); return Promise.resolve(); }
+  if (S.bootInFlight) return S.bootInFlight;
+  clearTimeout(S.bootRetryTimer); S.bootRetryTimer = null;
+  const runId = ++S.bootSeq;
   S.bootSyncAt = Date.now();
   S.rtConnectedOnce = false;
-  const savedSel = localStorage.ssSel;
-  const specSel = savedSel && savedSel !== PHONE_ID ? savedSel : null;
-  if (specSel && !S.sel) S.sel = specSel;
-
-  const playersP = api('/api/collections/ss_players/records?perPage=50&sort=created');
-  if (specSel) {
-    loadItems().catch(() => {});
-    loadScheds().catch(() => {});
+  const showNow = opts.reason === 'manual' || S.netState === 'degraded' || S.netState === 'offline';
+  if (showNow) {
+    S.netState = 'connecting'; S.netErr = '';
+    renderBars();
+    if (!S.booted) renderNow();
+  } else {
+    S.netState = 'connecting';
+    clearTimeout(S.bootHintTimer);
+    S.bootHintTimer = setTimeout(() => {
+      S.bootHintTimer = null;
+      if (S.bootSeq === runId && !S.booted && S.netState === 'connecting') {
+        renderBars();
+        renderNow();
+      }
+    }, 1200);
   }
-  loadShared().catch(() => {});
+
+  const p = (async () => {
+    try {
+      const authP = ensureAuth(true);
+      const playersP = api('/api/collections/ss_players/records?perPage=50&sort=created', { retries: 2, timeout: 8000 });
+      const [, r] = await Promise.all([authP, playersP]);
+      if (S.bootSeq !== runId || !S.token) return;
+      S.booted = true;
+      markNetOk();
+      applyPlayers(r.items || []);
+      loadShared().catch(onAuthErr);
+      connectRealtime();
+    } catch (e) {
+      if (S.bootSeq !== runId || !S.token) return;
+      // 只有服务端明确 401 才判登录过期；网络波动 / 超时 / 5xx 绝不弹登录框。
+      if (e && e.status === 401) return authGone();
+      markNetDegraded(e);
+      scheduleBootRetry();
+    } finally {
+      clearTimeout(S.bootHintTimer); S.bootHintTimer = null;
+      if (S.bootInFlight === p) S.bootInFlight = null;
+    }
+  })();
+  S.bootInFlight = p;
+  return p;
+}
+
+function retryNow() {
+  if (!S.token) return showLogin();
+  S.bootBackoff = 3000;
+  S.rtBackoff = 1500;
+  if (!S.booted) { bootSync({ reason: 'manual' }); return; }
+  S.netState = 'connecting'; S.netErr = ''; renderBars();
+  ensureAuth(true).catch(onAuthErr);
   connectRealtime();
+  refreshAll({ interactive: true });
+}
 
-  try {
-    const [, r] = await Promise.all([authP, playersP]);
-    applyPlayers(r.items || [], { prefetchedFor: specSel });
-  } catch (e) {
-    // 令牌过期说人话，别翻译成「账号或密码不对」——那会让人去改密码。
-    if (e.status === 401) return authGone();
-    showLogin(String(e.message || e));
-  }
+async function start() {
+  if (!S.token) return showLogin();
+  return bootSync({ reason: 'boot' });
 }
 
 function applyPlayers(list, opts = {}) {
@@ -2155,12 +2369,16 @@ function applyPlayers(list, opts = {}) {
   }
   notePos(current());
   renderChips(); renderNow();
-  if (S.sel && S.sel !== opts.prefetchedFor) { loadItems(); loadScheds(); }
+  if (S.sel && S.sel !== opts.prefetchedFor) {
+    loadItems().catch(onAuthErr);
+    loadScheds().catch(onAuthErr);
+  }
 }
 
 async function loadPlayers() {
-  const r = await api('/api/collections/ss_players/records?perPage=50&sort=created');
+  const r = await api('/api/collections/ss_players/records?perPage=50&sort=created', { retries: 2, timeout: 8000 });
   if (!S.token) return;
+  markNetOk();
   applyPlayers(r.items || []);
 }
 
@@ -2247,34 +2465,61 @@ function select(id) {
   loadItems(); loadScheds();
 }
 
-/* 横条：只在选中的设备上出现，一行结论带数字，原因进 tip（A7）。 */
+/* 横条：网络异常（最高优）+ 选中设备的离线 / 版本提示（A7）。 */
 function renderBars() {
   const p = current(), box = $('#bars');
-  const miss = p ? missingFeatures(p) : [];
+  const macP = p && !onPhone() ? p : null;
+  const miss = macP ? missingFeatures(macP) : [];
   const top = miss.length ? miss.reduce((a, b) => atLeast(b.min, a.min) ? b : a, miss[0]) : null;
-  const sig = !p ? '' : [
-    p.id, deviceName(p), isLive(p) ? 1 : 0, isWaking(p) ? 1 : 0,
-    p.lastSeen || '', p.appVersion || '', miss.length, top ? top.min : ''
-  ].join('|');
+  const netShown = S.token && S.netState !== 'ok' &&
+    (S.netState !== 'connecting' || !S.bootHintTimer);
+  const sig = [
+    netShown ? `${S.netState}:${S.netErr}` : '',
+    macP ? [
+      macP.id, deviceName(macP), isLive(macP) ? 1 : 0, isWaking(macP) ? 1 : 0,
+      macP.lastSeen || '', macP.appVersion || '', miss.length, top ? top.min : ''
+    ].join('|') : ''
+  ].join('||');
   if (sig === S.barsSig) return;
   S.barsSig = sig;
   box.innerHTML = '';
-  if (!p) return;
-  if (!isLive(p) && !isWaking(p)) {
-    box.innerHTML = `<div class="bar gray"><i class="chip off" style="all:unset;width:7px;height:7px;
-      border-radius:4px;background:var(--t3)"></i><span class="grow ell">${esc(deviceName(p))} 离线 · ${
-      p.lastSeen ? cnTime(p.lastSeen) + ' 最后一次心跳' : '从没上线过'}</span></div>`;
-  } else if (isWaking(p)) {
-    box.innerHTML = `<div class="bar warn"><span class="spinner"></span>
-      <span class="grow ell">${esc(deviceName(p))} 连接中 · 机器刚醒</span></div>`;
+  if (netShown) {
+    const netBar = document.createElement('div');
+    netBar.className = 'bar warn';
+    netBar.setAttribute('role', 'status');
+    if (S.netState === 'connecting') {
+      netBar.innerHTML = `<span class="spinner"></span><span class="grow ell">正在连接服务器…</span>`;
+    } else {
+      const msg = S.netState === 'offline'
+        ? '当前手机无网络 · 联网后自动恢复'
+        : `${esc(S.netErr === '暂时连不上服务器（网络波动）' ? '网络波动，暂时连不上服务器' : (S.netErr || '暂时连不上服务器'))} · 自动重连中`;
+      netBar.innerHTML = `<span class="grow ell">${msg}</span><button class="act" type="button">立即重试</button>`;
+      netBar.querySelector('.act').onclick = retryNow;
+    }
+    box.appendChild(netBar);
+  }
+  if (!macP) return;
+  if (!isLive(macP) && !isWaking(macP)) {
+    const offBar = document.createElement('div');
+    offBar.className = 'bar gray';
+    offBar.innerHTML = `<i class="chip off" style="all:unset;width:7px;height:7px;
+      border-radius:4px;background:var(--t3)"></i><span class="grow ell">${esc(deviceName(macP))} 离线 · ${
+      macP.lastSeen ? cnTime(macP.lastSeen) + ' 最后一次心跳' : '从没上线过'}</span>`;
+    box.appendChild(offBar);
+  } else if (isWaking(macP)) {
+    const wakeBar = document.createElement('div');
+    wakeBar.className = 'bar warn';
+    wakeBar.innerHTML = `<span class="spinner"></span>
+      <span class="grow ell">${esc(deviceName(macP))} 连接中 · 机器刚醒</span>`;
+    box.appendChild(wakeBar);
   }
   if (top) {
     const d = document.createElement('div');
     d.className = 'bar warn';
     d.innerHTML = `<span class="grow ell">${esc(top.name)}${miss.length > 1 ? ` 等 ${miss.length} 项` : ''
       } 需要 ${top.min}</span><span class="act">怎么升 ›</span>`;
-    d.title = `这台机器是 ${p.appVersion || '?'}。在那台 Mac 上点菜单「检查更新」，装完自动重启。`;
-    d.onclick = () => alert(`在 ${deviceName(p)} 上点菜单「声拼 → 检查更新…」，\n下载完点重启即可。当前 ${p.appVersion || '?'}，需要 ${top.min}。`);
+    d.title = `这台机器是 ${macP.appVersion || '?'}。在那台 Mac 上点菜单「检查更新」，装完自动重启。`;
+    d.onclick = () => alert(`在 ${deviceName(macP)} 上点菜单「声拼 → 检查更新…」，\n下载完点重启即可。当前 ${macP.appVersion || '?'}，需要 ${top.min}。`);
     box.appendChild(d);
   }
 }
@@ -2349,9 +2594,24 @@ function renderNow() {
   renderBars();
   const free = liveFree();
   const title = $('#pintitle'), sub = $('#pinsub'), evi = $('#evi');
-  if (!p) { title.textContent = '还没有设备'; sub.textContent = '在 Mac 上打开「连接控制端」';
-            S.eviSig = null; evi.className = 'badge mut'; evi.textContent = '—'; $('#bPlay').disabled = true;
-            renderSeek(null, 0, 0); return; }
+  if (!p) {
+    if (S.token && !S.booted) {
+      const degraded = S.netState === 'degraded' || S.netState === 'offline';
+      title.textContent = degraded ? '等待服务器响应' : '正在连接服务器…';
+      sub.textContent = degraded ? '网络恢复后自动同步设备' : '同步设备列表中';
+      $('#pinsound').textContent = degraded ? '已保留登录状态，无需重新登录' : '等待出声';
+      S.pinsoundHTML = null;
+      S.eviSig = null;
+      evi.className = degraded ? 'badge warn' : 'badge mut';
+      evi.textContent = degraded ? '待重连' : '连接中';
+      $('#bPlay').disabled = true;
+      renderSeek(null, 0, 0);
+      return;
+    }
+    title.textContent = '还没有设备'; sub.textContent = '在 Mac 上打开「连接控制端」';
+    S.eviSig = null; evi.className = 'badge mut'; evi.textContent = '—'; $('#bPlay').disabled = true;
+    renderSeek(null, 0, 0); return;
+  }
 
   // 🔴 列表的高亮读的是 `p.currentItem`，而列表只在「清单本身变了」时才重绘
   // （`ss_players` 事件只调 renderChips + renderNow）——于是换一条播放之后，
@@ -5428,17 +5688,63 @@ const sseLoadItems = debounceRefresh(() => { if (S.sel) loadItems().catch(() => 
 const sseLoadScheds = debounceRefresh(() => { if (S.sel) loadScheds().catch(() => {}); });
 const sseLoadShared = debounceRefresh(() => { loadShared().catch(() => {}); });
 
+function scheduleRealtimeReconnect() {
+  if (!S.token || !S.booted || document.hidden) return;
+  if (S.rtReconnectTimer) return;
+  const delay = S.rtBackoff;
+  S.rtBackoff = Math.min(S.rtBackoff * 2, 15000);
+  S.rtReconnectTimer = setTimeout(() => {
+    S.rtReconnectTimer = null;
+    if (S.token && S.booted && !document.hidden) connectRealtime();
+  }, delay);
+}
+
 function connectRealtime() {
-  if (S.es) S.es.close();
+  if (!S.token) return;
+  clearTimeout(S.rtReconnectTimer); S.rtReconnectTimer = null;
+  clearTimeout(S.rtWatchdogTimer); S.rtWatchdogTimer = null;
+  if (S.es) { S.es.close(); S.es = null; }
+  S.rtSubscribed = false;
   const es = new EventSource(S.url + '/api/realtime');
   S.es = es;
+
+  // 🔴 iOS 切网 / 唤醒后 Safari 的 EventSource 常卡在 CONNECTING 或静默假死；
+  // 12 秒收不到 PB_CONNECT 就主动断开重建，不再死等。
+  const armWatchdog = () => {
+    clearTimeout(S.rtWatchdogTimer);
+    S.rtWatchdogTimer = setTimeout(() => {
+      if (S.es !== es || S.rtSubscribed || document.hidden || !S.token) return;
+      es.close();
+      S.es = null;
+      scheduleRealtimeReconnect();
+    }, 12000);
+  };
+  armWatchdog();
+
   es.addEventListener('PB_CONNECT', async ev => {
+    clearTimeout(S.rtWatchdogTimer); S.rtWatchdogTimer = null;
     S.retries = 0;
-    if (S.authReady) { try { await S.authReady; } catch { return; } }
+    S.rtBackoff = 1500;
+    S.rtLastEventAt = Date.now();
     if (!S.token || S.es !== es) return;
-    await api('/api/realtime', { method: 'POST', body: JSON.stringify({
-      clientId: JSON.parse(ev.data).clientId,
-      subscriptions: ['ss_players', 'ss_items', 'ss_schedules', 'ss_runs', 'ss_shared', 'ss_commands'] }) });
+    try {
+      await api('/api/realtime', {
+        method: 'POST', retries: 2, timeout: 8000,
+        body: JSON.stringify({
+          clientId: JSON.parse(ev.data).clientId,
+          subscriptions: ['ss_players', 'ss_items', 'ss_schedules', 'ss_runs', 'ss_shared', 'ss_commands'],
+        }),
+      });
+    } catch (e) {
+      if (S.es !== es) return;
+      if (e && e.status === 401) return authGone();
+      es.close(); S.es = null;
+      scheduleRealtimeReconnect();
+      return;
+    }
+    if (!S.token || S.es !== es) return;
+    S.rtSubscribed = true;
+    markNetOk();
     // 🔴 重连之后必须重新拉一遍：订阅只保证「从现在起」的事件，断开期间发生的
     // 一切没有补发。手机上这是常态不是意外——PWA 一进后台连接就断。
     // 刚冷启动连上且 3 秒内已全量拉过时跳过这一次，避免启动时把全套接口打两遍。
@@ -5447,6 +5753,7 @@ function connectRealtime() {
     if (!firstFastBoot) refreshAll();
   });
   es.addEventListener('ss_players', ev => {
+    S.rtLastEventAt = Date.now();
     const { action, record } = JSON.parse(ev.data);
     const i = S.players.findIndex(p => p.id === record.id);
     if (action === 'delete') { if (i >= 0) S.players.splice(i, 1); }
@@ -5455,34 +5762,87 @@ function connectRealtime() {
     sortPlayers(); notePos(current());
     renderChips(); renderNow();
   });
-  es.addEventListener('ss_items', sseLoadItems);
-  es.addEventListener('ss_shared', sseLoadShared);
-  es.addEventListener('ss_schedules', sseLoadScheds);
-  es.addEventListener('ss_runs', sseLoadScheds);
+  es.addEventListener('ss_items', () => { S.rtLastEventAt = Date.now(); sseLoadItems(); });
+  es.addEventListener('ss_shared', () => { S.rtLastEventAt = Date.now(); sseLoadShared(); });
+  es.addEventListener('ss_schedules', () => { S.rtLastEventAt = Date.now(); sseLoadScheds(); });
+  es.addEventListener('ss_runs', () => { S.rtLastEventAt = Date.now(); sseLoadScheds(); });
   // 指令回执：Mac 一写 done/failed 徽标当场就变，不必等下一拍轮询。
   // 🔴 收到的是全账号的指令（PB 的 realtime filter 实测不生效），自己核对 id。
   es.addEventListener('ss_commands', ev => {
+    S.rtLastEventAt = Date.now();
     const { action, record } = JSON.parse(ev.data);
     if (action !== 'delete') settleCommand(record);
   });
-  es.onerror = () => { S.retries++; };
+  es.onerror = () => {
+    S.retries++;
+    S.rtSubscribed = false;
+    if (!S.token || S.es !== es) return;
+    if (document.hidden) {
+      clearTimeout(S.rtWatchdogTimer); S.rtWatchdogTimer = null;
+      es.close(); S.es = null;
+      return;
+    }
+    if (es.readyState === EventSource.CLOSED) {
+      clearTimeout(S.rtWatchdogTimer); S.rtWatchdogTimer = null;
+      es.close(); S.es = null;
+      scheduleRealtimeReconnect();
+    } else {
+      armWatchdog();
+    }
+  };
 }
-function refreshAll() {
+function refreshAll(opts = {}) {
   if (!S.token) return;
+  if (!S.booted) { bootSync({ reason: opts.interactive ? 'manual' : 'refresh' }); return; }
   // loadPlayers() 拿到列表后会自动拉当前设备的素材和定时，这里不再重复调 loadScheds()
-  loadPlayers().catch(() => {});
-  loadShared().catch(() => {});
+  loadPlayers().catch(e => {
+    if (e && e.status === 401) return authGone();
+    if (opts.interactive || S.netFailCount >= 1) markNetDegraded(e);
+    else S.netFailCount++;
+  });
+  loadShared().catch(onAuthErr);
+}
+function onForegroundResume(reason) {
+  if (!S.token) return;
+  if (S.tab === 'now') renderNow();
+  if (!S.booted) {
+    S.bootBackoff = 3000;
+    bootSync({ reason });
+    return;
+  }
+  const hiddenFor = S.hiddenAt ? Date.now() - S.hiddenAt : 0;
+  S.hiddenAt = 0;
+  // 🔴 iOS PWA 退到后台超过 15 秒，系统与蜂窝 NAT 常会把 SSE 底层连接静默切断，
+  // 但 EventSource.readyState 仍停留在 OPEN；主动重建一条干净连接，避免变成僵尸连接。
+  const needRt = !S.es || S.es.readyState !== EventSource.OPEN || !S.rtSubscribed || hiddenFor > 15000 || reason === 'online';
+  if (needRt) { S.rtBackoff = 1500; connectRealtime(); }
+  ensureAuth().catch(onAuthErr);
+  refreshAll();
 }
 /* 🔴 每一拍都先验票。空列表不会报错（见 refreshAuth 那段），所以「还在不在线上」
  * 这件事只能主动去问；顺带续期，令牌因此永远走不到 7 天那条线。 */
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) return;
-  if (S.tab === 'now') renderNow();
-  ensureAuth().catch(onAuthErr);
-  refreshAll();
+  if (document.hidden) { S.hiddenAt = Date.now(); return; }
+  onForegroundResume('visible');
+});
+window.addEventListener('pageshow', ev => {
+  if (ev.persisted && !document.hidden) onForegroundResume('pageshow');
+});
+window.addEventListener('online', () => {
+  if (!S.token) return;
+  onForegroundResume('online');
+});
+window.addEventListener('offline', () => {
+  if (!S.token) return;
+  S.netState = 'offline';
+  S.netErr = '当前手机没有网络连接';
+  renderBars();
+  if (!S.booted) renderNow();
 });
 setInterval(() => {
   if (document.hidden || !S.token) return;
+  if (!S.booted) { bootSync({ reason: 'poll' }); return; }
+  if ((!S.es || S.es.readyState === EventSource.CLOSED) && !S.rtReconnectTimer) connectRealtime();
   ensureAuth().catch(onAuthErr);
   refreshAll();
 }, 45000);
