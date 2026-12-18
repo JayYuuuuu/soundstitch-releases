@@ -504,15 +504,68 @@ nav .ni svg{width:19px;height:19px;display:block}
               display:flex;align-items:center}
 .chips>button.on{background:var(--accent);color:#fff;font-weight:600}
 .chips>button.dash{border:1px dashed var(--line2);background:none;color:var(--t2)}
+.chips>button.dash.on{background:var(--accent);border-color:transparent;color:#fff}
 .wk{display:flex;gap:6px}
 .wk>button{flex:1;height:34px;border-radius:9px;background:var(--fill);font-size:13px;
            display:flex;align-items:center;justify-content:center}
 .wk>button.on{background:var(--accent);color:#fff;font-weight:600}
-.tin{height:56px;flex:1;border-radius:10px;background:var(--fill);display:flex;
-     flex-direction:column;align-items:center;justify-content:center;gap:2px}
-.tin .l{font-size:11px;color:var(--t2)}
-.tin input{width:100%;text-align:center;font-size:19px;font-weight:600;font-family:var(--mono);
-           border:0;background:none;outline:none}
+/* ---------- 拨盘：定时点和时长共用一个旋钮 ----------
+   盘面沿用顶部主控台的深色（--deck），圆环才是会变的部分。
+   整块默认让竖向滚动通过，只有按在把手 / 时段弧上才接管（见 createDial）。 */
+.dial{position:relative;width:min(280px,100%);aspect-ratio:1;margin:0 auto;flex:none;
+      touch-action:pan-y;user-select:none;-webkit-user-select:none}
+.dial>svg{display:block;width:100%;height:100%;overflow:visible}
+.dial .dface{fill:var(--deck);stroke:var(--deck-line)}
+.dial .dtrack{fill:none;stroke:var(--fill);stroke-width:26}
+.dial .darc,.dial .dspan{fill:none;stroke:var(--accent);stroke-width:26}
+.dial .dspan{opacity:.28}
+.dial.once .darc{stroke:var(--once)}
+.dial .darc.turn{transition:stroke-dasharray var(--mo3) var(--spring)}
+.dial .dticks line{stroke:var(--deck-t3);stroke-width:1.2}
+.dial .dticks .mj{stroke:var(--deck-t2);stroke-width:2}
+.dial .dnums text{fill:var(--deck-t2);font:600 12px var(--mono);text-anchor:middle}
+.dial .dnow{stroke:var(--bad);stroke-width:2.5}
+.dial .dknob{transform-origin:150px 150px;cursor:grab;outline:none}
+.dial .dico{transform-origin:150px 28px}
+.dial .dknob.turn{transition:transform var(--mo3) var(--spring)}
+.dial .dknob circle{fill:#fff;stroke:var(--deck);stroke-width:4}
+.dial .dknob path{fill:var(--deck)}
+.dial .dknob.turn path{fill:var(--accent)}
+.dial .dknob:focus-visible circle{stroke:var(--warn)}
+.dial.drag{cursor:grabbing}
+.dial.drag .dknob,.dial.drag .darc{transition:none}
+.dial.none .dknob{display:none}
+@media (prefers-color-scheme:dark){.dial .dknob circle{stroke:#0B0E16} .dial .dknob:not(.turn) path{fill:#0B0E16}}
+@media (prefers-reduced-motion:reduce){.dial .dknob.turn,.dial .darc.turn{transition:none}}
+.dmid{position:absolute;inset:22%;display:flex;flex-direction:column;align-items:center;justify-content:center;
+      gap:3px;text-align:center;color:var(--deck-t1);pointer-events:none}
+.dmid strong{font-size:29px;font-weight:700;line-height:1.16;letter-spacing:-.02em;white-space:pre-line;
+             font-variant-numeric:tabular-nums}
+.dmid .ds{font-size:12.5px;font-weight:600;line-height:1.35;color:var(--deck-ok);white-space:pre-line;
+          font-variant-numeric:tabular-nums}
+/* 圆心的钟点本身就是输入框：透明的系统时间框盖在字上，点它就能精确到分 */
+.dt{position:relative;display:flex;align-items:baseline;gap:7px;pointer-events:auto;cursor:pointer;
+    padding:3px 8px;border-radius:9px}
+.dt .l{font-size:11px;color:var(--deck-t2)}
+.dt b{font:700 25px/1.15 var(--mono);letter-spacing:-.03em;font-variant-numeric:tabular-nums;
+      text-decoration:underline dotted var(--deck-t3) 1.5px;text-underline-offset:5px}
+.dmid.one .dt{flex-direction:column;align-items:center;gap:1px}
+.dmid.one .dt b{font-size:37px}
+.dt input,.dpick input{position:absolute;inset:0;width:100%;height:100%;opacity:0;border:0;padding:0;
+                       margin:0;font-size:16px;cursor:pointer}
+.dt:focus-within{background:var(--deck-fill)}
+.dpick{position:relative;height:38px;padding:0 16px;border-radius:11px;background:var(--fill);font-size:15px;
+       display:flex;align-items:center;cursor:pointer}
+.dpick.on{background:var(--accent);color:#fff;font-weight:600}
+.dpick:focus-within{outline:2px solid var(--accent);outline-offset:2px}
+/* 时长拨盘那一格：行展开之后的内容，高度跟着内容走 */
+#rNums .v{font-family:inherit;font-variant-numeric:tabular-nums}
+.lines>div.nx{height:auto;display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;
+              gap:14px;padding:6px 0 16px}
+.lines>div.hasnx{border-bottom:0}
+.lines>div.hasnx .v{color:var(--accent);font-weight:600}
+.dunit{align-self:center;width:232px}
+.dunit>button{flex:1;padding:0}
 .pickrow{height:62px;display:flex;align-items:center;gap:12px;padding:0 12px 0 14px;
          border-bottom:.5px solid var(--line)}
 .pickrow .ord{width:28px;height:28px;border-radius:14px;background:var(--fill);display:flex;
@@ -979,6 +1032,17 @@ body.phone-mode #pinout {cursor:default}
       </div>
       <div class="sbody scroll">
         <div class="card">
+          <div class="lab">播多久</div>
+          <div id="fpDial"></div>
+          <div class="chips" id="fpMins" style="justify-content:center">
+            <button data-m="30" class="on">30 分</button>
+            <button data-m="60">1 小时</button>
+            <button data-m="120">2 小时</button>
+            <button data-m="seven">到早上 7 点</button>
+            <button data-m="0">不限时</button>
+          </div>
+        </div>
+        <div class="card">
           <div class="lab">顺序</div>
           <div class="seg wide" id="fpOrder">
             <button data-o="seq" class="on">轮播 · 按选定顺序</button>
@@ -986,24 +1050,15 @@ body.phone-mode #pinout {cursor:default}
           </div>
         </div>
         <div class="card">
-          <div class="lab row2"><span>播多久</span><span style="font-weight:400;color:var(--t2)">不填 = 放完遍数就停</span></div>
-          <div class="chips" id="fpMins">
-            <button data-m="30" class="on">30 分钟</button>
-            <button data-m="60">1 小时</button>
-            <button data-m="120">2 小时</button>
-            <button data-m="0">不限时</button>
-            <button data-m="-1" class="dash">自定</button>
-          </div>
-        </div>
-        <div class="card">
           <div class="lab row2"><span>段间停顿</span><span class="sw" id="fpGapSw"><i></i></span></div>
           <div class="chips hide" id="fpGapChips">
             <button data-g="10">10 秒</button>
             <button data-g="30" class="on">30 秒</button>
-            <button data-g="60">1 分钟</button>
-            <button data-g="180">3 分钟</button>
+            <button data-g="60">1 分</button>
+            <button data-g="180">3 分</button>
             <button data-g="-1" class="dash">自定</button>
           </div>
+          <div id="fpGapDial" class="hide" style="display:flex;flex-direction:column;gap:14px"></div>
           <div class="fpGapWhy" id="fpGapWhy">现在是一条接一条，中间不停</div>
         </div>
         <div class="card">
@@ -1048,24 +1103,24 @@ body.phone-mode #pinout {cursor:default}
         <div id="rPicked" style="display:flex;flex-direction:column;gap:8px"></div>
       </div>
       <div class="card">
-        <div class="lab">模式</div>
+        <div class="lab">什么时候响</div>
         <div class="seg wide" id="rMode">
           <button data-m="daily" class="on">每天</button>
           <button data-m="once">某天一次</button>
           <button data-m="window">时段内</button>
         </div>
-        <div style="display:flex;gap:8px" id="rTimes">
-          <label class="tin"><span class="l">开始</span><input id="rStart" type="time" value="22:00"></label>
-          <label class="tin hide" id="rEndWrap"><span class="l">结束</span><input id="rEnd" type="time" value="23:00"></label>
-          <label class="tin hide" id="rDateWrap"><span class="l">日期</span><input id="rDate" type="date"></label>
+        <div id="rDial"><div class="dmid">
+          <label class="dt"><span class="l">开始</span><b></b><input id="rStart" type="time" value="22:00" aria-label="开始时间"></label>
+          <label class="dt hide" id="rEndWrap"><span class="l">结束</span><b></b><input id="rEnd" type="time" value="23:00" aria-label="结束时间"></label>
+          <span class="ds" id="rDialSub"></span>
+        </div></div>
+        <div class="chips hide" id="rDateWrap" style="justify-content:center">
+          <button data-d="0">今天</button><button data-d="1">明天</button>
+          <label class="dpick"><span>选日期</span><input id="rDate" type="date" aria-label="日期"></label>
         </div>
         <div class="wk" id="rDays"></div>
       </div>
       <div class="lines" id="rNums"></div>
-      <div class="card">
-        <div class="lab">24 小时落点（含波动）</div>
-        <div class="lane" id="rLane"></div>
-      </div>
       <button class="btn" id="ruleDelete" style="background:none;color:var(--bad);height:46px;font-size:15px">删除这条规则</button>
     </div>
     <div class="sfoot">
@@ -4750,6 +4805,200 @@ function uploadPick() {
   alert('在本机栏里点某一条的 ⋯ →「上传到共享」。\n字节在 Mac 上，网页手里没有文件，所以要由它上传。');
 }
 
+/* ---------- 拨盘 ----------
+ * 两种用法、一个旋钮：
+ *   clock —— 一圈 24 小时，定「几点」。圆环上直接画当天每一次的落点；时段模式有
+ *            开始 / 结束两个把手，拖中间的弧整段平移。
+ *   span  —— 一圈 1 分钟或 1 小时，定「多久」。转过顶点继续累加，不会跳回 0。
+ *
+ * 🔴 「按下去抓到的是谁」只由 dialHit 这一个纯函数说了算，不交给浏览器按层级裁决
+ *    （Mac 端裁切把手为这件事返工过三次）。把手优先，其次才是弧，空白处不抓——
+ *    表单本来就要上下滚，划过圆环不该把时间改掉；想跳过去就**点**一下。
+ * DIAL-PURE-BEGIN（scripts/verify-dial.mjs 加载的就是这一段） */
+const DIAL_R = 122, DIAL_BAND = 24;          // 环的中线半径与可抓的半宽，viewBox 300
+/* 一圈 turn 上从 a 到 b 的最短有向距离 */
+const turnDelta = (a, b, turn) => { const d = (((b - a) % turn) + turn) % turn; return d > turn / 2 ? d - turn : d; };
+/* pos：指针在圈上的位置；dist：离圆心多远；tol：把手的命中半宽（与 pos 同单位） */
+function dialHit({ pos, dist, start, end = null, turn, tol }) {
+  if (Math.abs(dist - DIAL_R) > DIAL_BAND) return null;
+  const ds = Math.abs(turnDelta(start, pos, turn));
+  if (end == null) return ds <= tol ? 'start' : null;
+  const de = Math.abs(turnDelta(end, pos, turn));
+  if (Math.min(ds, de) <= tol) {
+    if (ds !== de) return ds < de ? 'start' : 'end';
+    return turnDelta(start, pos, turn) < 0 ? 'start' : 'end';   // 两个叠在一起：往哪边抓就是哪个
+  }
+  const into = (((pos - start) % turn) + turn) % turn, len = (((end - start) % turn) + turn) % turn;
+  return into < len ? 'span' : null;
+}
+const snapClock = m => { const v = Math.round(m / 5) * 5; return ((v % 1440) + 1440) % 1440; };
+/* 时长吸附到整格；下限不足一格时就停在下限，不会掉到 0（0 在这里是「不限」，是另一件事） */
+const snapSpan = (v, step, min, max) => Math.min(max, Math.max(min > 0 ? Math.max(min, Math.min(step, max)) : 0,
+                                                               Math.round(v / step) * step));
+/* 在同一圈里点到哪一格；正上方算满一圈 */
+const tapSpan = (pos, cur, turn) => (cur > 0 ? Math.floor((cur - 1e-6) / turn) : 0) * turn + (pos || turn);
+const spanText = s => {
+  s = Math.max(0, Math.round(s || 0));
+  const h = (s / 3600) | 0, m = ((s % 3600) / 60) | 0, x = s % 60;
+  return [h && `${h} 小时`, m && `${m} 分`, x && `${x} 秒`].filter(Boolean).join(' ') || '0 秒';
+};
+const clockText = m => `${String((m / 60) | 0).padStart(2, '0')}:${String(Math.floor(m % 60)).padStart(2, '0')}`;
+/* DIAL-PURE-END */
+
+function createDial(el, o) {
+  const clock = o.kind === 'clock', C = 150, R = DIAL_R;
+  const xy = (f, r) => [C + r * Math.sin(f * 2 * Math.PI), C - r * Math.cos(f * 2 * Math.PI)].map(n => n.toFixed(2));
+  // 圆弧路径，f 是起点占一圈的比例。超过半圈要拆开画，否则浏览器会走近路。
+  const arc = (f, w) => {
+    const n = w > .49 ? 3 : 1; let d = `M${xy(f, R)}`;
+    for (let i = 1; i <= n; i++) d += `A${R} ${R} 0 0 1 ${xy(f + Math.min(w, 1) * i / n, R)}`;
+    return d;
+  };
+  const N = clock ? 48 : 60, MJ = clock ? 6 : 5;
+  let ticks = '', nums = '';
+  for (let i = 0; i < N; i++) {
+    const a = xy(i / N, 100), b = xy(i / N, i % MJ ? 96 : 92);
+    ticks += `<line x1="${a[0]}" y1="${a[1]}" x2="${b[0]}" y2="${b[1]}"${i % MJ ? '' : ' class="mj"'}/>`;
+  }
+  (clock ? [0, 6, 12, 18] : [60, 15, 30, 45]).forEach((n, i) => {
+    const [x, y] = xy(i / 4, 80); nums += `<text x="${x}" y="${+y + 4}">${n}</text>`; });
+  const knob = (id, label, icon) => `<g class="dknob${clock ? '' : ' turn'}" data-k="${id}" tabindex="0" role="slider"
+    aria-label="${label}" aria-valuemin="0"><circle cx="150" cy="28" r="15"/><g class="dico">${icon}</g></g>`;
+  el.classList.add('dial');
+  el.insertAdjacentHTML('afterbegin', `<svg viewBox="0 0 300 300">
+    <circle class="dface" cx="150" cy="150" r="105"/><circle class="dtrack" cx="150" cy="150" r="${R}"/>
+    ${clock ? '<path class="dspan"/><path class="darc"/><line class="dnow"/>'
+            : `<circle class="dspan" cx="150" cy="150" r="${R}"/>
+               <circle class="darc turn" cx="150" cy="150" r="${R}" pathLength="60" transform="rotate(-90 150 150)"/>`}
+    <g class="dticks">${ticks}</g><g class="dnums">${nums}</g>
+    ${clock ? knob('end', '结束时间', '<path d="M145.5 23.5h9v9h-9z"/>')
+            + knob('start', '开始时间', '<path d="M146.5 22v12l9-6z"/>')
+            : knob('start', o.label, '<path d="M145.5 28a4.5 4.5 0 1 0 9 0a4.5 4.5 0 1 0-9 0"/>')}</svg>`);
+  if (!clock) el.insertAdjacentHTML('beforeend', '<div class="dmid"><strong></strong><span class="ds"></span></div>');
+  const q = c => el.querySelector(c), kS = q('[data-k=start]'), kE = q('[data-k=end]');
+  // 钟点的值是「一天里第几分钟」，时长的值是秒
+  const D = { el, start: 0, end: null, unit: o.unit || 'm', min: o.min ?? 0, max: o.max ?? 86400 };
+  const turn = () => clock ? 1440 : D.unit === 's' ? 60 : 3600;
+  const step = () => clock ? 5 : D.unit === 's' ? 1 : 60;
+
+  const at = e => {
+    const b = el.getBoundingClientRect(), k = 300 / b.width;
+    const dx = (e.clientX - b.left) * k - C, dy = (e.clientY - b.top) * k - C;
+    return { pos: ((Math.atan2(dx, -dy) / (2 * Math.PI) + 1) % 1) * turn(), dist: Math.hypot(dx, dy) };
+  };
+  const hit = e => {
+    const p = at(e), none = !clock && !D.start;
+    // 把手画出来 15，手指按 26 算
+    return { ...p, who: none ? null : dialHit({ ...p, start: D.start % turn(), end: D.end, turn: turn(),
+                                                tol: 26 / (2 * Math.PI * R) * turn() }) };
+  };
+  const put = v => { o.onInput(v); };
+  let drag = null, dragged = false;
+  // 只在抓到把手 / 弧时拦住滚动；别处的竖划照常滚表单
+  el.addEventListener('touchstart', e => { if (e.touches.length === 1 && hit(e.touches[0]).who) e.preventDefault(); },
+                      { passive: false });
+  el.addEventListener('pointerdown', e => {
+    dragged = false;
+    if (e.button > 0 || !e.isPrimary) return;
+    const h = hit(e); if (!h.who) return;
+    drag = { who: h.who, pos: h.pos, x: e.clientX, y: e.clientY, live: false, s: D.start, e: D.end };
+    el.setPointerCapture(e.pointerId);
+  });
+  el.addEventListener('pointermove', e => {
+    if (!drag) return;
+    // 手指落下的抖动不算拖：22:59 这种不在格子上的时间，碰一下不该被吸走
+    if (!drag.live && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 4) return;
+    drag.live = dragged = true; el.classList.add('drag');
+    const { pos } = at(e), d = turnDelta(drag.pos, pos, turn()); drag.pos = pos;
+    if (!clock) {
+      drag.s = Math.min(D.max, Math.max(D.min, drag.s + d));
+      const v = snapSpan(drag.s, step(), D.min, D.max);
+      if (v !== D.start) put(v);
+      return;
+    }
+    if (drag.who === 'span') {                       // 整段平移：长度一分钟都不变
+      const len = D.end - D.start; drag.s += d;
+      const s = snapClock(drag.s); if (s !== D.start) put({ start: s, end: (s + len + 2880) % 1440 });
+      return;
+    }
+    const k = drag.who === 'start' ? 's' : 'e', v = snapClock(drag[k] += d);
+    if (v !== D[drag.who]) put({ [drag.who]: v });
+  });
+  const stop = () => {
+    if (!drag) return;
+    const live = drag.live; drag = null; el.classList.remove('drag');
+    if (live && o.onEnd) o.onEnd();
+  };
+  el.addEventListener('pointerup', stop);
+  el.addEventListener('pointercancel', stop);
+  el.addEventListener('lostpointercapture', stop);
+  el.addEventListener('click', e => {                // 点空白处：最近的把手跳过来
+    if (dragged) { dragged = false; return; }
+    if (e.target.closest('label')) return;
+    const { pos, dist, who } = hit(e);
+    if (who || Math.abs(dist - R) > DIAL_BAND) return;
+    if (!clock) put(snapSpan(tapSpan(snapSpan(pos, step(), 0, turn()) % turn(), D.start, turn()), step(), D.min, D.max));
+    else {
+      const near = D.end != null && Math.abs(turnDelta(D.end, pos, 1440)) < Math.abs(turnDelta(D.start, pos, 1440));
+      put({ [near ? 'end' : 'start']: snapClock(pos) });
+    }
+    if (o.onEnd) o.onEnd();
+  });
+  el.addEventListener('keydown', e => {
+    const who = e.target.dataset && e.target.dataset.k; if (!who) return;
+    const n = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1, PageUp: 12, PageDown: -12 }[e.key];
+    if (!n) return;
+    e.preventDefault();
+    if (clock) put({ [who]: snapClock(D[who] + n * 5) });
+    else put(snapSpan(D.start + n * step(), step(), D.min, D.max));
+  });
+
+  const spin = (k, f) => { k.style.transform = `rotate(${f * 360}deg)`;        // 图标反着转回来，始终是正的
+                           k.lastElementChild.style.transform = `rotate(${-f * 360}deg)`; };
+  /* 时长：v 秒，0 = 没有上限（整圈点亮、没有把手，除非 0 本身是个正经的值） */
+  D.set = (v, { title, sub } = {}) => {
+    const T = turn(), none = !v && D.min > 0, part = none ? T : v && v % T === 0 ? T : v % T;
+    D.start = v;
+    el.classList.toggle('none', none);
+    q('.darc').style.strokeDasharray = `${part >= T ? 61 : part / T * 60} 61`;
+    q('.dspan').style.display = v > T ? '' : 'none';
+    spin(kS, part / T);
+    q('.dmid strong').textContent = title || spanText(v).replace(/(小时|分) (?=\d)/g, '$1\n');
+    q('.dmid strong').style.fontSize = !title && v > 3600 && v % 60 && v % 3600 >= 60 ? '20px' : '';
+    q('.ds').textContent = sub || '';
+    kS.setAttribute('aria-valuenow', v); kS.setAttribute('aria-valuemax', D.max);
+    kS.setAttribute('aria-valuetext', title || spanText(v));
+  };
+  /* 钟点：rule 是草稿规则，落点和带子共用 landings() */
+  D.show = (rule, now) => {
+    D.start = hhmm(rule.startTime) ?? 0;
+    D.end = rule.mode === 'window' ? hhmm(rule.endTime) ?? 0 : null;
+    el.classList.toggle('once', rule.mode === 'once');
+    kE.style.display = D.end == null ? 'none' : '';
+    spin(kS, D.start / 1440); if (D.end != null) spin(kE, D.end / 1440);
+    const { list } = landings(rule), skip = Math.ceil(list.length / 160);   // 密到看不清就隔着画
+    q('.darc').setAttribute('d', list.filter((_, i) => i % skip === 0)
+      .map(x => arc(wrapDay(x.at) / 1440, Math.max(5, x.len) / 1440)).join(''));
+    q('.dspan').setAttribute('d', D.end == null ? '' : arc(D.start / 1440, ((D.end - D.start + 1440) % 1440) / 1440));
+    const a = xy(now / 1440, R - 13), b = xy(now / 1440, R + 13), l = q('.dnow');
+    l.setAttribute('x1', a[0]); l.setAttribute('y1', a[1]); l.setAttribute('x2', b[0]); l.setAttribute('y2', b[1]);
+    for (const [k, v] of [[kS, D.start], [kE, D.end ?? 0]]) {
+      k.setAttribute('aria-valuemax', 1435); k.setAttribute('aria-valuenow', v); k.setAttribute('aria-valuetext', clockText(v)); }
+  };
+  return D;
+}
+/* 一圈代表多少：几秒的音效和几小时的间隔，不能挤在同一个刻度上 */
+function unitSeg(d, onPick) {
+  const w = document.createElement('div'); w.className = 'seg dunit';
+  w.innerHTML = '<button data-u="s">一圈 1 分钟</button><button data-u="m">一圈 1 小时</button>';
+  w.sync = () => w.querySelectorAll('button').forEach(b => { const on = b.dataset.u === d.unit;
+    b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+  w.onclick = e => { const b = e.target.closest('button'); if (!b) return;
+    d.unit = b.dataset.u; w.sync(); if (onPick) onPick(); else d.set(d.start, { sub: d.el.querySelector('.ds').textContent }); };
+  w.sync();
+  return w;
+}
+
 /* ============================================================
  * 自由排（A3 A4）
  *
@@ -4772,7 +5021,8 @@ const FP_SEQ = '自由排', FP_RND = '自由排*';
 const FP_ITEMS_MAX = 20000, FP_BUDGET = FP_ITEMS_MAX * 0.95;
 const fpBytes = a => new TextEncoder().encode(JSON.stringify(a)).length;
 const isFree = s => s.mode === 'once' && String(s.endTime || '').startsWith('自由排');
-const FP = { pick: [], order: 'seq', mins: 30, q: '', gapOn: false, gapSec: 30, onlyFav: false };
+const FP = { pick: [], order: 'seq', mins: 30, q: '', gapOn: false, gapSec: 30, onlyFav: false,
+             seven: false, gapDial: false };
 
 /* ---------- 段间停顿 ----------
  * 用户要的是「排完几条，中间自己留空，而且完全没有规律」。
@@ -4882,7 +5132,7 @@ function fpConcl() {
   return [`${approx}一轮 ${fmt(round)} · ${minsLabel()}内滚 ${FP.order === 'rand' ? '约 ' : ''}${whole}${tail}` +
           (over ? ` · 跨午夜的部分不播` : ''), over ? 'warn' : ''];
 }
-const minsLabel = () => FP.mins ? (FP.mins % 60 ? FP.mins + ' 分钟' : FP.mins / 60 + ' 小时') : '不限时';
+const minsLabel = () => FP.mins ? spanText(FP.mins * 60) : '不限时';
 /* 0.41.0 之前的 Mac 过了零点就停：跨过去那部分不会播，这话必须在按下之前说。
    新版本跨零点照常播，不提醒。 */
 function crossesMidnight(sec) {
@@ -4952,10 +5202,25 @@ function fpBump(id, d) {
 }
 function renderFP2() {
   $$('#fpOrder button').forEach(b => b.classList.toggle('on', b.dataset.o === FP.order));
-  $$('#fpMins button').forEach(b => b.classList.toggle('on', +b.dataset.m === FP.mins));
+  const till7 = minsTo7();
+  if (FP.seven && till7 > FP_MAXMIN) FP.seven = false;   // 页面一直开到了 7 点以后
+  if (FP.seven) FP.mins = till7;
+  $$('#fpMins button').forEach(b => {
+    const seven = b.dataset.m === 'seven';
+    b.classList.toggle('on', seven ? FP.seven : !FP.seven && +b.dataset.m === FP.mins);
+    if (seven) b.classList.toggle('hide', till7 > FP_MAXMIN);
+  });
+  const end = wrapDay(cnParts(new Date()).minutes + FP.mins);
+  fpDial.set(FP.mins * 60, { title: FP.mins ? null : '不限时',
+                             sub: FP.mins ? `放到 ${clockText(end)}` : '放完这轮就停' });
   $('#fpGapSw').classList.toggle('on', FP.gapOn);
   $('#fpGapChips').classList.toggle('hide', !FP.gapOn);
-  $$('#fpGapChips button').forEach(b => b.classList.toggle('on', +b.dataset.g === FP.gapSec));
+  const preset = [...$$('#fpGapChips button')].some(b => +b.dataset.g === FP.gapSec);
+  $$('#fpGapChips button').forEach(b => b.classList.toggle('on',
+    +b.dataset.g === -1 ? !preset : +b.dataset.g === FP.gapSec));
+  $('#fpGapDial').classList.toggle('hide', !FP.gapOn || !FP.gapDial);
+  $('#fpGapDial').style.display = !FP.gapOn || !FP.gapDial ? 'none' : 'flex';
+  fpGapDial.set(FP.gapSec, { sub: `上下浮动 ${fpSpread()} 秒` });
   // 一行结论，带数字：范围本身就是「有多不规律」的全部答案。
   $('#fpGapWhy').textContent = FP.gapOn
     ? `每段之间停 ${fpGapRange()}，每一段都重掷，不会成规律`
@@ -4980,23 +5245,25 @@ function renderFP2() {
 $$('#fpOrder button').forEach(b => b.onclick = () => { FP.order = b.dataset.o; renderFP2(); });
 $('#fpGapSw').onclick = () => { FP.gapOn = !FP.gapOn; renderFP2(); };
 $$('#fpGapChips button').forEach(b => b.onclick = () => {
-  if (+b.dataset.g === -1) {
-    const v = prompt('每段之间停多少秒？（上下各浮动 10 秒）', String(FP.gapSec));
-    if (v === null) return;
-    FP.gapSec = Math.max(1, Math.min(3600, Math.round(+v || 0)));
-  } else FP.gapSec = +b.dataset.g;
+  if (+b.dataset.g === -1) FP.gapDial = !FP.gapDial; else FP.gapSec = +b.dataset.g;
   renderFP2();
 });
 $$('#fpMins button').forEach(b => b.onclick = () => {
-  if (+b.dataset.m === -1) {
-    const v = prompt('播多少分钟？', String(FP.mins || 30));
-    if (v === null) return;
-    FP.mins = Math.max(0, Math.min(720, Math.round(+v || 0)));
-  } else FP.mins = +b.dataset.m;
+  FP.seven = b.dataset.m === 'seven';
+  if (!FP.seven) FP.mins = +b.dataset.m;
   renderFP2();
 });
+const FP_MAXMIN = 720;                     // 手机整段 WAV 的长度上限，Mac 沿用同一个
+/* 到早上 7 点还有几分钟。写下去的开始时刻是整分，所以这里也按整分数。 */
+const minsTo7 = () => ((7 * 60 - cnParts(new Date()).minutes + 1439) % 1440) + 1;
+const fpDial = createDial($('#fpDial'), { kind: 'span', label: '播多久', unit: 'm', min: 60, max: FP_MAXMIN * 60,
+  onInput(v) { FP.seven = false; FP.mins = Math.round(v / 60); renderFP2(); } });
+const fpGapDial = createDial(document.createElement('div'), { kind: 'span', label: '段间停顿', unit: 's', min: 1, max: 3600,
+  onInput(v) { FP.gapSec = v; renderFP2(); } });
+$('#fpGapDial').append(fpGapDial.el, unitSeg(fpGapDial));
 
 async function fpWrite(enabled) {
+  if (FP.seven && minsTo7() <= FP_MAXMIN) FP.mins = minsTo7();       // 页面开着放了一会儿，按下那一刻重算
   const items = fpExpand();
   if (!items.length || fpOverflow()) return;
   if (onPhone()) return enabled && startPhoneQueue(items);
@@ -5307,29 +5574,33 @@ function countTags(items) {
     .concat(out.length > 3 ? [`+${out.length - 3}`] : []);
 }
 /* 🔴 画的是**含波动的真实落点**，不是名义网格——画成等间距等于把「间隔不规律」
-   这件事又藏起来一次，而那正是这个 App 存在的理由。红线是此刻。 */
+   这件事又藏起来一次，而那正是这个 App 存在的理由。
+   规则卡的 24 小时带子和编辑表单的表盘都从这一份画，两处各算一遍必然分家。
+   at / len 都是分钟；at 可以超过 1440（过了零点的那几次），画的人自己绕回去。 */
+function landings(s) {
+  const start = hhmm(s.startTime) ?? 0;
+  if (s.mode === 'window' && !(s.playSeconds > 0)) {     // 时段内不分次 = 整段循环
+    const end = hhmm(s.endTime) ?? start;
+    return { whole: true, list: [{ at: start, len: ((end - start + 1440) % 1440) || 1440 }] };
+  }
+  // 星期清空：这条规则**响起来长什么样**和今天是不是它的日子无关，
+  // 带着星期算会在非执行日画成空条（和 windowRounds 同一个理由）。
+  const sl = takeSlots({ ...s, enabled: true, weekdays: [], localPath: s.localPath || '/x' });
+  return { whole: false, list: (sl ? sl.at : [0]).map(a => ({ at: start + a / 60, len: (s.playSeconds || 60) / 60 })) };
+}
+const wrapDay = m => ((m % 1440) + 1440) % 1440;
 function stripBlocks(s) {
   const pct = m => m / 14.4;                       // 一天 1440 分钟 → 百分比
-  const start = hhmm(s.startTime) ?? 0;
   const cls = s.mode === 'once' ? ' class="once"' : '';
-  const split = s.mode === 'window' && (s.playSeconds || 0) > 0;
+  const { whole, list } = landings(s);
   let out = '';
-  if (s.mode === 'window' && !split) {
-    // 时段内不分次 = 整段循环，画成一整条；跨午夜切两段
-    const end = hhmm(s.endTime) ?? start;
-    out = end > start
-      ? `<b${cls} style="left:${pct(start)}%;width:${pct(end - start)}%"></b>`
-      : `<b${cls} style="left:${pct(start)}%;right:0"></b><b${cls} style="left:0;width:${pct(end)}%"></b>`;
-  } else {
-    // 星期清空：这条规则**响起来长什么样**和今天是不是它的日子无关，
-    // 带着星期算会在非执行日画成空条（和 windowRounds 同一个理由）。
-    const sl = takeSlots({ ...s, enabled: true, weekdays: [], localPath: s.localPath || '/x' });
-    const wide = Math.max(0.4, pct((s.playSeconds || 60) / 60));   // 宽度按时长，不是死 2px
-    const at = sl ? sl.at : [0];
-    // 过了零点的那几次绕回条的左端（它们在第二天凌晨响）
-    for (let i = 0; i < at.length && i < 120; i++)
-      out += `<b${cls} style="left:${pct(((start + at[i] / 60) % 1440 + 1440) % 1440)}%;width:${wide}%"></b>`;
-  }
+  if (whole) {                                     // 跨午夜切两段
+    const { at, len } = list[0], end = at + len;
+    out = end < 1440
+      ? `<b${cls} style="left:${pct(at)}%;width:${pct(len)}%"></b>`
+      : `<b${cls} style="left:${pct(at)}%;right:0"></b><b${cls} style="left:0;width:${pct(end - 1440)}%"></b>`;
+  } else for (const { at, len } of list.slice(0, 120))   // 宽度按时长，不是死 2px
+    out += `<b${cls} style="left:${pct(wrapDay(at))}%;width:${Math.max(0.4, pct(len))}%"></b>`;
   return out + `<u class="now" style="left:${pct(cnParts(new Date()).minutes)}%"></u>`;
 }
 
@@ -5352,16 +5623,16 @@ function weekLabel(w) {
 function ruleWhen(s) {
   if (isFree(s)) {
     const g = freeGapRange(s);
-    return `${s.startTime} 起 ${fmt(s.playSeconds)} · ${
+    return `${s.startTime} 起 ${spanText(s.playSeconds)} · ${
       String(s.endTime).includes('随机') ? '随机' : '轮播'}${g ? ` · 停 ${g}` : ''}`;
   }
   const days = weekLabel(s.weekdays);
   const head = s.mode === 'window' ? `${s.startTime}–${s.endTime}`
              : s.mode === 'once' ? `${(s.date || '').slice(5)} ${s.startTime}` : s.startTime;
-  const each = s.playSeconds > 0 ? ` · 每次 ${fmt(s.playSeconds)}` : '';
+  const each = s.playSeconds > 0 ? ` · 每次 ${spanText(s.playSeconds)}` : '';
   const per = s.playSeconds > 0 && s.gapSeconds >= 0 && (s.repeatCount > 1 || s.mode === 'window')
-    ? ` · 每隔 ${fmt(s.playSeconds + s.gapSeconds)}` : '';
-  const j = s.jitterSeconds > 0 ? ` ±${fmt(s.jitterSeconds)}` : '';
+    ? ` · 每隔 ${spanText(s.playSeconds + s.gapSeconds)}` : '';
+  const j = s.jitterSeconds > 0 ? ` ±${spanText(s.jitterSeconds)}` : '';
   return `${s.mode === 'once' ? '' : days + ' '}${head}${each}${per}${j}`;
 }
 async function toggleRule(s, on) {
@@ -5397,17 +5668,33 @@ function histHTML(id) {
 
 /* ---------- 规则表单：头尾钉住，中间滚（A5）---------- */
 const F = { mode: 'daily', play: 1800, rep: 1, period: 3600, jitter: 0, cont: false,
-            days: [], pick: [], editing: null, open: null };
+            days: [], pick: [], editing: null, open: null, unit: null };
 const NUMS = [
-  { k: 'play', t: '每次时长', z: [0, 15, 30, 60, 300, 1800, 3600], zero: '不限' },
-  { k: 'period', t: '每隔', z: [60, 300, 600, 1800, 3600, 7200], min: 1 },
-  { k: 'jitter', t: '随机波动 ±', z: [0, 30, 60, 120, 300, 900], zero: '不波动' },
-  { k: 'rep', t: '每天几次', z: [1, 2, 3, 6, 12, 24], min: 1, plain: 1 },
+  { k: 'play', t: '每次时长', z: [0, 15, 30, 60, 300, 1800, 3600], zero: '不限', min: 1, max: 43200 },
+  { k: 'period', t: '每隔', z: [60, 300, 600, 1800, 3600, 7200], min: 1, max: 86400 },
+  { k: 'jitter', t: '随机波动 ±', z: [0, 30, 60, 120, 300, 900], zero: '不波动', min: 0, max: 7200 },
+  { k: 'rep', t: '每天几次', z: [1, 2, 3, 6, 12, 24], min: 1, max: 288, plain: 1 },
 ];
-const numText = (n, v) => v === 0 && n.zero ? n.zero : n.plain ? v + ' 次' : fmt(v);
+const numText = (n, v) => v === 0 && n.zero ? n.zero : n.plain ? v + ' 次' : spanText(v);
+const dayAfter = n => cnParts(new Date(Date.now() + n * 86400000)).date;
+
+const rDial = createDial($('#rDial'), { kind: 'clock',
+  onInput(v) {
+    if (v.start != null) $('#rStart').value = clockText(v.start);
+    if (v.end != null) $('#rEnd').value = clockText(v.end);
+    syncRuleLive();
+  } });
+/* 表单里一次只展开一行，所以时长拨盘只要一个，跟着展开的那行走 */
+const numDial = createDial(document.createElement('div'), { kind: 'span', label: '时长',
+  onInput(v) { setNum(F.open, v); syncRuleLive(); }, onEnd: () => syncRule() });
+const numUnit = unitSeg(numDial, () => { F.unit = numDial.unit; syncRuleLive(); });
+function setNum(k, v) {
+  F[k] = v;
+  if (k === 'play' && F.period < F.play) F.period = F.play;
+}
 
 function openRule(s) {
-  F.editing = s ? s.id : null; F.open = null;
+  F.editing = s ? s.id : null; F.open = null; F.unit = null;
   if (s) {
     F.mode = s.mode; F.play = s.playSeconds || 0; F.rep = s.repeatCount || 1;
     F.period = (s.playSeconds || 0) + (s.gapSeconds || 0); F.jitter = s.jitterSeconds || 0;
@@ -5426,6 +5713,7 @@ function openRule(s) {
   $('#ruleDelete').classList.toggle('hide', !s);
   syncRule();
   $('#mRule').classList.remove('hide');
+  $('#mRule .sbody').scrollTop = 0;
 }
 /* items 是展开的，UI 上要还原成「一条 ×N」：相邻同名合并。 */
 function packPick(items) {
@@ -5440,7 +5728,14 @@ $('#ruleCancel').onclick = () => $('#mRule').classList.add('hide');
 $('#ruleDelete').onclick = () => { const s = S.scheds.find(x => x.id === F.editing);
                                    if (s) { $('#mRule').classList.add('hide'); delRule(s); } };
 $$('#rMode button').forEach(b => b.onclick = () => { F.mode = b.dataset.m; syncRule(); });
-$$('#rStart,#rEnd,#rDate').forEach(el => el.onchange = syncRule);
+/* 清空的时间不收：留着上一个有效值，否则会存下一条永远不响的规则。 */
+for (const id of ['#rStart', '#rEnd', '#rDate']) {
+  const el = $(id);
+  el.oninput = el.onchange = syncRuleLive;
+  el.onblur = () => { if (!el.value) el.value = el.dataset.last || ''; syncRuleLive(); };
+  el.onclick = () => { if (matchMedia('(pointer:fine)').matches) try { el.showPicker(); } catch (e) {} };
+}
+$$('#rDateWrap button').forEach(b => b.onclick = () => { $('#rDate').value = dayAfter(+b.dataset.d); syncRuleLive(); });
 $('#rPickN').onclick = () => openPick();
 
 function syncRule() {
@@ -5470,36 +5765,56 @@ function syncRule() {
       <div class="ell" style="flex:1;font-size:15px">${esc(it.name)}</div>
       <div class="mono" style="font-size:12px;color:var(--t2)">×${p.n} · ${dur(it.duration)}</div></div>`;
   }).join('') : `<div style="font-size:13px;color:var(--t3)">还没选，点右上角挑几条</div>`;
-  // 数值行
-  const nums = NUMS.filter(n => n.k !== 'rep' || F.mode === 'daily')
+  // 数值行：点开一行，拨盘和常用值就在这行下面
+  const nums = NUMS.filter(n => n.k !== 'rep' || F.mode === 'daily' || (F.mode === 'once' && F.rep > 1))
                    .filter(n => n.k !== 'period' || F.mode === 'window' || F.rep > 1);
   $('#rNums').innerHTML = nums.map(n => `
-    <div data-k="${n.k}"><span>${n.t}</span><span class="v">${numText(n, F[n.k])} ›</span></div>
-    ${F.open === n.k ? `<div style="padding:4px 0 12px"><div class="chips">${
-      n.z.map(v => `<button data-v="${v}" class="${F[n.k] === v ? 'on' : ''}">${numText(n, v)}</button>`).join('')
-    }<button class="dash" data-v="custom">自定</button></div></div>` : ''}`).join('') +
+    <div data-k="${n.k}" class="${F.open === n.k ? 'hasnx' : ''}"><span>${n.t}</span><span class="v"></span></div>
+    ${F.open === n.k ? `<div class="nx"><div class="chips" style="justify-content:center">${
+      n.z.map(v => `<button data-v="${v}">${numText(n, v)}</button>`).join('')}</div>${n.plain
+      ? `<div class="step" style="align-self:center"><button data-s="-1" aria-label="少一次">−</button><span></span><button data-s="1" aria-label="多一次">+</button></div>`
+      : ''}</div>` : ''}`).join('') +
     (F.play > 0 && canContinue(current()) && contFieldReady()
       ? `<div><span>接着上次往下播</span><span class="sw ${F.cont ? 'on' : ''}" id="rCont"><i></i></span></div>` : '');
-  $$('#rNums [data-k]').forEach(el => el.onclick = () => {
-    F.open = F.open === el.dataset.k ? null : el.dataset.k; syncRule(); });
-  $$('#rNums .chips button').forEach(b => b.onclick = e => {
-    e.stopPropagation();
-    const key = F.open, n = NUMS.find(x => x.k === key);
-    if (b.dataset.v === 'custom') {
-      const unit = n.plain ? '次' : '秒';
-      const v = prompt(`${n.t}（${unit}）`, String(F[key]));
-      if (v === null) return;
-      F[key] = Math.max(n.min || 0, Math.round(+v || 0));
-    } else F[key] = +b.dataset.v;
-    if (key === 'play' && F.period < F.play) F.period = F.play;
-    F.open = null; syncRule();
-  });
+  const open = nums.find(n => n.k === F.open);
+  if (open && !open.plain) $('#rNums .nx').prepend(numDial.el, numUnit);
+  $$('#rNums [data-k]').forEach(el => { if (!el.closest('.dial')) el.onclick = () => {
+    F.open = F.open === el.dataset.k ? null : el.dataset.k; F.unit = null; syncRule(); }; });
+  $$('#rNums .chips button').forEach(b => b.onclick = () => { setNum(F.open, +b.dataset.v); F.unit = null; syncRule(); });
+  $$('#rNums .step button').forEach(b => b.onclick = () => {
+    setNum(F.open, Math.min(open.max, Math.max(open.min, F[F.open] + +b.dataset.s))); syncRuleLive(); });
   const sw = $('#rCont'); if (sw) sw.onclick = () => { F.cont = !F.cont; syncRule(); };
-  // 24 小时落点
-  const d = draftRule();
-  const sl = takeSlots({ ...d, weekdays: [] });
-  $('#rLane').innerHTML = stripBlocks(d) +
-    `<u><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></u>`;
+  syncRuleLive();
+}
+/* 只改数字和图形，不重建节点：拖动时每一格都走这里，重建会把手里的把手拽掉。 */
+function syncRuleLive() {
+  for (const id of ['#rStart', '#rEnd', '#rDate']) if ($(id).value) $(id).dataset.last = $(id).value;
+  const d = draftRule(), sl = takeSlots({ ...d, weekdays: [], date: cnParts(new Date()).date });
+  const times = sl ? sl.at.length : 1;
+  // 表盘
+  rDial.show({ ...d, date: cnParts(new Date()).date }, cnParts(new Date()).minutes);
+  $('#rDial .dmid').classList.toggle('one', F.mode !== 'window');
+  for (const id of ['#rStart', '#rEnd']) $(id).previousElementSibling.textContent = $(id).value || '--:--';
+  $('#rDialSub').textContent = dialSub(d, times);
+  // 日期
+  const day = $('#rDate').value, quick = [dayAfter(0), dayAfter(1)].indexOf(day);
+  $$('#rDateWrap button').forEach(b => b.classList.toggle('on', +b.dataset.d === quick));
+  const pick = $('#rDateWrap .dpick'), custom = !!day && quick < 0;
+  pick.classList.toggle('on', custom);
+  pick.firstElementChild.textContent = custom ? `${+day.slice(5, 7)} 月 ${+day.slice(8)} 日 周${DAYS[new Date(day + 'T00:00:00Z').getUTCDay()]}` : '选日期';
+  // 数值
+  for (const n of NUMS) {
+    const row = $(`#rNums>[data-k=${n.k}]`); if (!row) continue;
+    row.lastElementChild.textContent = numText(n, F[n.k]) + (F.open === n.k ? ' ⌃' : ' ›');
+    if (F.open !== n.k) continue;
+    $$('#rNums .chips button').forEach(b => b.classList.toggle('on', +b.dataset.v === F[n.k]));
+    const st = $('#rNums .step span'); if (st) st.textContent = F[n.k];
+    if (n.plain) continue;
+    numDial.min = n.k === 'period' ? Math.max(n.min, F.play) : n.min; numDial.max = n.max;
+    numDial.unit = F.unit || (F.unit = F[n.k] > 0 && F[n.k] <= 120 || (!F[n.k] && n.k === 'jitter') ? 's' : 'm');
+    numUnit.sync();
+    numDial.set(F[n.k], { title: F[n.k] ? null : n.zero, sub: numSub(n.k, d, times) });
+  }
   // 结论行
   const [t, k] = ruleConcl(d, sl);
   const c = $('#ruleConcl'); c.textContent = t; c.className = 'concl ' + k;
@@ -5508,21 +5823,45 @@ function syncRule() {
   $('#ruleSave2').textContent = bad ? (F.pick.length ? '先改时间' : '先补内容清单') : '保存规则';
   $('#ruleSave').style.opacity = bad ? .4 : 1;
 }
+const pickSpan = () => F.pick.reduce((t, p) => {
+  const it = S.items.find(x => x.id === p.id); return t + (it ? (it.duration || 0) * p.n : 0); }, 0);
+/* 圆心那句话：这么设，实际会响到几点、响几次。有波动就说「约」，别装作精确。 */
+function dialSub(d, times) {
+  const st = hhmm(d.startTime) ?? 0, about = F.jitter ? '约' : '';
+  if (F.mode === 'window') {
+    const len = ((hhmm(d.endTime) ?? 0) - st + 1440) % 1440;
+    return `${spanText(len * 60)}\n${F.play ? `响 ${times} 次` : '一直循环'}`;
+  }
+  const len = F.play || pickSpan();
+  const to = m => `${m >= 1440 ? '次日 ' : ''}${clockText(wrapDay(m))}`;
+  if (F.rep > 1) return `${F.rep} 次，最后一次\n${about}${to(st + (F.rep - 1) * Math.max(F.period, F.play) / 60)}`;
+  if (len >= 60) return `响到 ${about}${to(st + len / 60)}`;
+  return len ? `响 ${spanText(Math.max(1, len))}` : '放完就停';
+}
+function numSub(k, d, times) {
+  const st = hhmm(d.startTime) ?? 0;
+  if (k === 'play') return !F.play ? (F.mode === 'window' ? '循环到结束' : '放完就停')
+    : times > 1 ? `一天响 ${times} 次` : `${d.startTime} 开始`;
+  if (k === 'period') return `中间停 ${spanText(Math.max(0, F.period - F.play))}\n一天 ${times} 次`;
+  if (!F.jitter) return '准点响';
+  return F.jitter < 60 ? '前后随机' : `第一次在\n${clockText(wrapDay(st - F.jitter / 60))}–${clockText(wrapDay(st + F.jitter / 60))}`;
+}
 function ruleConcl(d, sl) {
   if (!F.pick.length) return ['还没选内容', 'bad'];
   if (F.mode === 'window' && hhmm(d.endTime) === hhmm(d.startTime)) return ['开始和结束是同一时刻', 'bad'];
+  if (F.mode === 'once' && (nextFire(d) || {}).expired) return ['这个时间已经过了，不会响', 'warn'];
   const span = F.pick.reduce((t, p) => {
     const it = S.items.find(x => x.id === p.id); return t + (it ? (it.duration || 0) * p.n : 0); }, 0);
   const times = sl ? sl.at.length : 1;
   const each = F.play > 0 ? F.play : span;
-  const head = `共 ${fmt(span)}`;
+  const head = `共 ${spanText(span)}`;
   // 老版本 Mac 过了零点就不认昨晚的落点 —— 排到凌晨的那几次会静默丢掉，按下之前就说
   const st = hhmm(d.startTime) ?? 0;
   const spill = (sl && sl.at.some(a => st * 60 + a >= 86400)) || (F.mode === 'window' && hhmm(d.endTime) < st);
   if (spill && !crossesDay(current())) return [`有几次排到了零点之后 · 这台 Mac 要更新到 0.41.0 才会接着响`, 'warn'];
   if (!F.play) return [`${head} · 整段放完，一天 ${times} 次`, ''];
-  if (span < each) return [`${head}，不够 ${fmt(each)} · 会循环滚动`, 'warn'];
-  return [`${head} · 每次放 ${fmt(each)}，一天 ${times} 次`, ''];
+  if (span < each) return [`${head}，不够 ${spanText(each)} · 会循环滚动`, 'warn'];
+  return [`${head} · 每次放 ${spanText(each)}，一天 ${times} 次`, ''];
 }
 function draftRule() {
   const it = (S.items.find(x => x.id === (F.pick[0] || {}).id)) || {};
