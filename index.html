@@ -535,6 +535,24 @@ nav .ni svg{width:19px;height:19px;display:block}
 .dial.drag{cursor:grabbing}
 .dial.drag .dknob,.dial.drag .darc{transition:none}
 .dial.none .dknob{display:none}
+/* 按住：把手鼓起来，圆心退后，读数交给上面的浮窗 */
+.dial .dknob circle{transform-origin:150px 28px;transition:transform var(--mo2) var(--spring)}
+.dial .dknob.held circle{transform:scale(1.2)}
+.dial .dmid{transition:opacity var(--mo2) var(--ease)}
+.dial.hold .dmid{opacity:.4}
+/* 浮窗：位置 / 大小 / 倾斜全由 dialFloat 的弹簧逐帧写 transform，这里不许再加 transition */
+#dfloat{position:fixed;left:0;top:0;z-index:40;pointer-events:none;visibility:hidden;will-change:transform;
+        min-width:216px;max-width:calc(100vw - 12px);padding:11px 22px 13px;border-radius:24px;text-align:center;
+        white-space:nowrap;color:#fff;background:var(--accent);font-variant-numeric:tabular-nums;
+        box-shadow:0 14px 34px color-mix(in srgb,var(--accent) 42%,transparent),0 3px 10px rgba(0,0,0,.2)}
+#dfloat.once{background:var(--once);box-shadow:0 14px 34px color-mix(in srgb,var(--once) 42%,transparent),0 3px 10px rgba(0,0,0,.2)}
+#dfloat .fl{font-size:12px;font-weight:600;line-height:1.3;opacity:.85}
+#dfloat .fb{font-size:40px;font-weight:750;line-height:1.12;letter-spacing:-.025em}
+#dfloat .fb i{display:inline-block;font-style:normal}
+#dfloat .fb.long{font-size:32px;line-height:1.4}
+#dfloat .fs{font-size:17px;font-weight:650;line-height:1.35}
+#dfloat .ft{position:absolute;left:50%;bottom:-6px;width:18px;height:18px;margin-left:-9px;border-radius:4px;background:inherit}
+#dfloat>*:not(.ft){position:relative;z-index:1}
 @media (prefers-color-scheme:dark){.dial .dknob circle{stroke:#0B0E16} .dial .dknob:not(.turn) path{fill:#0B0E16}}
 @media (prefers-reduced-motion:reduce){.dial .dknob.turn,.dial .darc.turn{transition:none}}
 .dmid{position:absolute;inset:22%;display:flex;flex-direction:column;align-items:center;justify-content:center;
@@ -4845,6 +4863,96 @@ const spanText = s => {
 const clockText = m => `${String((m / 60) | 0).padStart(2, '0')}:${String(Math.floor(m % 60)).padStart(2, '0')}`;
 /* DIAL-PURE-END */
 
+/* ---------- 拨动时的浮窗 ----------
+ * 手指正好挡着把手，圆心的字又小，所以拨的时候把结果放大到转盘上方。
+ * 按下从把手里弹出来，跟着转，松手缩回把手里。
+ *
+ * 🔴 用逐帧弹簧，不用 CSS 过渡 / 关键帧：按下、松手、再按下随时会打断它，弹簧从当前的
+ *    位置和速度接着走，不会跳。这里**故意**有回弹（总规范默认不回弹）——用户点名要
+ *    「biu 一下」，只限这一个浮窗，别往别处抄。 */
+const dialFloat = (() => {
+  const calm = matchMedia('(prefers-reduced-motion:reduce)');
+  const K = ['x', 'y', 's', 'r'], p = { x: 0, y: 0, s: 0, r: 0 }, v = { x: 0, y: 0, s: 0, r: 0 }, to = { x: 0, y: 0, s: 0, r: 0 };
+  let el = null, raf = 0, last = 0, on = false, knobX = 0, shape = '';
+  const build = () => {
+    el = document.createElement('div'); el.id = 'dfloat'; el.setAttribute('aria-hidden', 'true');
+    el.innerHTML = '<span class="ft"></span><div class="fl"></div><div class="fb"></div><div class="fs"></div>';
+    document.body.appendChild(el);
+  };
+  const paint = () => {
+    // 飞得快就拉长一点，到位回圆——没有这一下就是一张卡片在平移
+    const st = Math.min(.18, Math.hypot(v.x, v.y) / 8000), s = Math.max(0, p.s);
+    el.style.transform = `translate(${p.x.toFixed(1)}px,${p.y.toFixed(1)}px) translate(-50%,-50%) rotate(${p.r.toFixed(2)}deg) ` +
+                         `scale(${(s * (1 - st * .6)).toFixed(3)},${(s * (1 + st)).toFixed(3)})`;
+    el.style.opacity = Math.min(1, Math.max(0, (s - .12) / .3)).toFixed(2);
+    el.firstChild.style.transform = `translateX(${Math.max(-72, Math.min(72, knobX - p.x)).toFixed(1)}px) rotate(45deg)`;
+  };
+  const tick = t => {
+    const dt = Math.min(.032, Math.max(.001, (t - last) / 1000)), n = Math.ceil(dt / .004); last = t;
+    for (let i = 0; i < n; i++) for (const k of K) {
+      const [a, c] = !on ? [720, 46] : k === 's' ? [520, 24] : k === 'r' ? [260, 17] : [400, 27];   // 刚度、阻尼
+      v[k] += (-a * (p[k] - to[k]) - c * v[k]) * dt / n; p[k] += v[k] * dt / n;
+    }
+    paint();
+    if (!on && p.s < .04) { raf = 0; p.s = v.s = 0; el.style.visibility = 'hidden'; return; }
+    const rest = on && K.every(k => Math.abs(v[k]) < .02 && Math.abs(p[k] - to[k]) < .02);
+    raf = rest ? 0 : requestAnimationFrame(tick);          // 停稳了就不再空转
+  };
+  const wake = () => { if (!raf) { last = performance.now(); raf = requestAnimationFrame(tick); } };
+  /* 只有变了的那一位滚动；同一位 130ms 内又变就直接换字——转快时还逐个滚，字永远停在半路，读不出来 */
+  const write = (r, dir) => {
+    const [, fl, fb, fs] = el.children, kind = r.big.replace(/\d/g, '0'), now = performance.now();
+    fl.textContent = r.label || ''; fs.textContent = r.sub || '';
+    if (kind !== shape) {
+      shape = kind; fb.className = 'fb' + (r.big.length > 9 ? ' long' : '');
+      fb.innerHTML = [...r.big].map(c => /\d/.test(c) ? `<i>${c}</i>` : esc(c)).join('');
+      return;
+    }
+    const ds = r.big.match(/\d/g) || [];
+    fb.querySelectorAll('i').forEach((i, n) => {
+      if (i.textContent === ds[n]) return;
+      i.textContent = ds[n];
+      if (!calm.matches && dir && now - (i._at || 0) > 130)
+        i.animate([{ transform: `translateY(${dir > 0 ? 45 : -45}%)`, opacity: .15 }, { transform: 'none', opacity: 1 }],
+                  { duration: 120, easing: 'cubic-bezier(.2,0,0,1)' });
+      i._at = now;
+    });
+  };
+  /* knob：把手此刻在屏幕上的位置；dial：转盘的外框 */
+  const aim = (dial, knob, top) => {
+    const h = el.offsetHeight, half = el.offsetWidth / 2, cx = dial.left + dial.width / 2; knobX = knob.x;
+    to.x = Math.max(half + 6, Math.min(innerWidth - half - 6, cx + (knob.x - cx) * .2));
+    to.y = Math.max(top + 6, dial.top - h - 8) + h / 2;      // 上面不够高就贴着屏幕顶，不出界
+  };
+  return {
+    show(r, dial, knob, top, once) {
+      if (!el) build();
+      el.classList.toggle('once', !!once);
+      write(r, 0); aim(dial, knob, top);
+      if (!on && !raf) { p.x = knob.x; p.y = knob.y; p.s = .1; p.r = 0; v.x = v.y = v.s = v.r = 0; }
+      on = true; to.s = 1; to.r = 0;
+      if (calm.matches) { Object.assign(p, to); v.x = v.y = v.s = v.r = 0; }
+      paint(); el.style.visibility = 'visible';   // 先写好大小再露面，否则首帧会闪一下满尺寸
+      wake();
+    },
+    /* turned：这一下转了多少圈（带方向）。转得越猛，浮窗被带得越歪，停手自己摆正 */
+    move(r, dial, knob, top, turned) {
+      if (!on) return;
+      if (r) { write(r, Math.sign(turned)); }
+      aim(dial, knob, top);
+      if (calm.matches) Object.assign(p, to);
+      else v.r = Math.max(-190, Math.min(190, v.r + turned * 2000));
+      wake();
+    },
+    hide(knob) {
+      if (!on) return;
+      on = false; to.s = 0; to.r = 0;
+      if (calm.matches) p.s = 0; else { to.x = knobX = knob.x; to.y = knob.y; }
+      wake();
+    },
+  };
+})();
+
 function createDial(el, o) {
   const clock = o.kind === 'clock', C = 150, R = DIAL_R;
   const xy = (f, r) => [C + r * Math.sin(f * 2 * Math.PI), C - r * Math.cos(f * 2 * Math.PI)].map(n => n.toFixed(2));
@@ -4893,7 +5001,12 @@ function createDial(el, o) {
                                                 tol: 26 / (2 * Math.PI * R) * turn() }) };
   };
   const put = v => { o.onInput(v); };
-  let drag = null, dragged = false;
+  let drag = null, dragged = false, box = null, sheetTop = 0;
+  const knobAt = () => {                             // 手指所在角度落在圆环上的那一点
+    const f = drag.pos / turn() * 2 * Math.PI, k = box.width / 300;
+    return { x: box.left + box.width / 2 + R * k * Math.sin(f), y: box.top + box.height / 2 - R * k * Math.cos(f) };
+  };
+  const readout = () => ({ label: o.label, ...D.read, ...(o.float ? o.float(drag.who) : null) });
   // 只在抓到把手 / 弧时拦住滚动；别处的竖划照常滚表单
   el.addEventListener('touchstart', e => { if (e.touches.length === 1 && hit(e.touches[0]).who) e.preventDefault(); },
                       { passive: false });
@@ -4903,6 +5016,11 @@ function createDial(el, o) {
     const h = hit(e); if (!h.who) return;
     drag = { who: h.who, pos: h.pos, x: e.clientX, y: e.clientY, live: false, s: D.start, e: D.end };
     el.setPointerCapture(e.pointerId);
+    box = el.getBoundingClientRect();
+    const sheet = el.closest('.sheet'); sheetTop = sheet ? parseFloat(getComputedStyle(sheet).paddingTop) || 0 : 0;   // 刘海
+    el.classList.add('hold');
+    if (h.who !== 'end') kS.classList.add('held'); if (h.who !== 'start') kE && kE.classList.add('held');
+    dialFloat.show(readout(), box, knobAt(), sheetTop, el.classList.contains('once'));
   });
   el.addEventListener('pointermove', e => {
     if (!drag) return;
@@ -4910,6 +5028,12 @@ function createDial(el, o) {
     if (!drag.live && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 4) return;
     drag.live = dragged = true; el.classList.add('drag');
     const { pos } = at(e), d = turnDelta(drag.pos, pos, turn()); drag.pos = pos;
+    const was = `${D.start}|${D.end}`;
+    turnBy(d);
+    const now = `${D.start}|${D.end}` !== was;
+    dialFloat.move(now ? readout() : null, box, knobAt(), sheetTop, d / turn());
+  });
+  const turnBy = d => {
     if (!clock) {
       drag.s = Math.min(D.max, Math.max(D.min, drag.s + d));
       const v = snapSpan(drag.s, step(), D.min, D.max);
@@ -4923,10 +5047,12 @@ function createDial(el, o) {
     }
     const k = drag.who === 'start' ? 's' : 'e', v = snapClock(drag[k] += d);
     if (v !== D[drag.who]) put({ [drag.who]: v });
-  });
+  };
   const stop = () => {
     if (!drag) return;
-    const live = drag.live; drag = null; el.classList.remove('drag');
+    dialFloat.hide(knobAt());
+    const live = drag.live; drag = null; el.classList.remove('drag', 'hold');
+    for (const k of [kS, kE]) if (k) k.classList.remove('held');
     if (live && o.onEnd) o.onEnd();
   };
   el.addEventListener('pointerup', stop);
@@ -4966,6 +5092,7 @@ function createDial(el, o) {
     q('.dmid strong').textContent = title || spanText(v).replace(/(小时|分) (?=\d)/g, '$1\n');
     q('.dmid strong').style.fontSize = !title && v > 3600 && v % 60 && v % 3600 >= 60 ? '20px' : '';
     q('.ds').textContent = sub || '';
+    D.read = { big: title || spanText(v), sub: (sub || '').replace(/\n/g, ' · ') };
     kS.setAttribute('aria-valuenow', v); kS.setAttribute('aria-valuemax', D.max);
     kS.setAttribute('aria-valuetext', title || spanText(v));
   };
@@ -5683,10 +5810,19 @@ const rDial = createDial($('#rDial'), { kind: 'clock',
     if (v.start != null) $('#rStart').value = clockText(v.start);
     if (v.end != null) $('#rEnd').value = clockText(v.end);
     syncRuleLive();
+  },
+  float(who) {
+    const a = $('#rStart').value, b = $('#rEnd').value;
+    const say = $('#rDialSub').textContent.split('\n');
+    if (F.mode !== 'window') return { label: '开始', big: a, sub: say.join('') };
+    if (who === 'span') return { label: '整段平移', big: `${a} – ${b}`, sub: say.join(' · ') };
+    return who === 'end' ? { label: '结束', big: b, sub: `${a} 开始 · ${say[0]}` }
+                         : { label: '开始', big: a, sub: `${b} 结束 · ${say[0]}` };
   } });
 /* 表单里一次只展开一行，所以时长拨盘只要一个，跟着展开的那行走 */
 const numDial = createDial(document.createElement('div'), { kind: 'span', label: '时长',
-  onInput(v) { setNum(F.open, v); syncRuleLive(); }, onEnd: () => syncRule() });
+  onInput(v) { setNum(F.open, v); syncRuleLive(); }, onEnd: () => syncRule(),
+  float: () => ({ label: NUMS.find(n => n.k === F.open).t }) });
 const numUnit = unitSeg(numDial, () => { F.unit = numDial.unit; syncRuleLive(); });
 function setNum(k, v) {
   F[k] = v;
@@ -5841,7 +5977,7 @@ function dialSub(d, times) {
 function numSub(k, d, times) {
   const st = hhmm(d.startTime) ?? 0;
   if (k === 'play') return !F.play ? (F.mode === 'window' ? '循环到结束' : '放完就停')
-    : times > 1 ? `一天响 ${times} 次` : `${d.startTime} 开始`;
+    : times > 1 ? `一天响 ${times} 次` : F.play < 60 ? `${d.startTime} 开始` : dialSub(d, times);
   if (k === 'period') return `中间停 ${spanText(Math.max(0, F.period - F.play))}\n一天 ${times} 次`;
   if (!F.jitter) return '准点响';
   return F.jitter < 60 ? '前后随机' : `第一次在\n${clockText(wrapDay(st - F.jitter / 60))}–${clockText(wrapDay(st + F.jitter / 60))}`;
