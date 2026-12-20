@@ -329,6 +329,15 @@ input,textarea{font:inherit;color:inherit}
 .tagrow>button:active{background:color-mix(in srgb,var(--accent) 16%,transparent);color:var(--accent)}
 /* 「阴阳一下」是主动作、不是一枚标签：比标签高 4px，别被 .tagrow>button 压回去。 */
 .tagrow>button.mini{height:32px;padding:0 12px}
+.speak-style-box{display:flex;flex-direction:column;gap:8px}
+.presetrow{display:flex;flex-wrap:wrap;gap:6px}
+.presetrow>button{height:30px;padding:0 11px;border-radius:8px;background:var(--fill);
+  font-size:12.5px;font-weight:600;color:var(--t2);flex:none;
+  transition:background-color var(--mo1) var(--ease),color var(--mo1) var(--ease)}
+.presetrow>button.on{background:var(--ink-sel);color:#fff;box-shadow:0 1px 3px rgba(15,23,42,.18)}
+.presetrow>button:focus-visible,.tagrow>button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.presetrow>button[disabled]{opacity:.55;cursor:default}
+.speak-style-input{height:40px;font-size:13.5px;padding:0 12px}
 
 /* ---------- 列表（A2）---------- */
 main{flex:1;min-height:0;display:flex;flex-direction:column}
@@ -905,9 +914,15 @@ body.phone-mode #pinout {cursor:default}
   <div class="sheet">
     <div class="shead"><button id="speakCancel">取消</button><span class="ttl">生成语音</span><span class="ph"></span></div>
     <div class="sbody scroll">
+      <div class="seg wide" id="speakEngine" role="tablist" aria-label="语音引擎"></div>
       <div class="voice-field">
         <label for="speakVoice">音色</label>
         <select id="speakVoice" class="linput" disabled></select>
+      </div>
+      <div class="speak-style-box" id="speakStyleBox">
+        <div class="presetrow" id="speakPresets" role="group" aria-label="情绪预设"></div>
+        <input id="speakStyle" class="linput speak-style-input" maxlength="200"
+          placeholder="引导词：描述语气、情绪或人设（不会被念出来）" aria-label="语气引导词">
       </div>
       <textarea id="speakText" class="linput" rows="3" placeholder="打一句要说的话"
         style="resize:none;line-height:1.6;padding:10px 12px;height:auto;font-family:inherit"></textarea>
@@ -3538,25 +3553,109 @@ $('#bFetch').onclick = () => {
  * 没登录 = 没 key = 打那个地址只会得到 fish 自己的 401（实测）。 */
 const SPEAK_MAX = 500;
 const FISH_MODEL = 's2.1-pro-free';   // 🔴 只有这个是免费的；s1 / speech-1.6 一律 402
+const GEMINI_DEFAULT_URL = 'https://translate.yujiev.com/v1/audio/gemini-speech';
+const SPEAK_ENGINES = [['gemini', '谷歌大模型'], ['fish', '免费语音']];
+const GEMINI_VOICES = [
+  { id: 'Fenrir', name: '暴躁粗犷男声' },
+  { id: 'Orus', name: '低沉严厉男声' },
+  { id: 'Charon', name: '沉稳冷嘲男声' },
+  { id: 'Puck', name: '直率急促男声' },
+  { id: 'Kore', name: '干脆泼辣女声' },
+  { id: 'Zephyr', name: '尖锐明快女声' },
+  { id: 'Aoede', name: '自然女声' },
+  { id: 'Sulafat', name: '温和女声' },
+];
+const GEMINI_PRESETS = [
+  ['angry', '暴怒大吼', '极其愤怒、忍无可忍、冲着楼上天花板大声怒吼，情绪爆发、重音极强、咬牙切齿'],
+  ['roar', '嘶吼爆发', '暴躁失控、忍到极限后彻底爆发嘶吼，嗓音紧绷发狠、压迫感极强'],
+  ['sarcastic', '阴阳怪气', '阴阳怪气、冷笑嘲讽、慢条斯理但句句带刺、满脸嫌弃'],
+  ['warn', '压低警告', '压低嗓音、阴沉克制、一字一顿带着强烈不满和严厉警告'],
+  ['normal', '正常说话', '自然口语化的普通话，咬字清晰、情绪平实'],
+];
+const GEMINI_TAGS = [
+  ['怒吼', '<shout>'],
+  ['嘶吼「啊—」', '<scream>啊——！</scream>'],
+  ['冷笑', '<chuckle>'],
+  ['叹气', '<sigh>'],
+  ['重喘', '<pant>'],
+  ['停顿', '<pause>'],
+];
+const GEMINI_TAG_NAMES = ['shout', 'scream', 'chuckle', 'sigh', 'pant', 'pause', 'growl', 'grr'];
+const isGeminiEngine = () => S.speakEngine === 'gemini';
 
-async function openSpeak() {
-  $('#speakText').value = '';
-  $('#speakErr').classList.add('hide');
-  dropTake();
-  S.dsSeed = ''; S.dsOut = '';
+function renderSpeakEngine() {
+  const box = $('#speakEngine');
+  if (!box.childElementCount) {
+    box.innerHTML = SPEAK_ENGINES.map(([id, zh]) =>
+      `<button type="button" role="tab" data-eng="${id}" title="${id === 'gemini' ? '谷歌最新大模型语音：支持引导词与嘶吼/冷笑动作标记' : '原免费语音（Fish Audio）'}">${zh}</button>`).join('');
+    box.onclick = e => {
+      const b = e.target.closest('button[data-eng]');
+      if (!b || (S.spkBusy && S.spk) || b.dataset.eng === S.speakEngine) return;
+      S.speakEngine = b.dataset.eng;
+      localStorage.ssSpeakEngine = S.speakEngine;
+      dropTake();
+      $('#speakErr').classList.add('hide');
+      syncSpeakEngineUI();
+    };
+  }
+  [...box.children].forEach(b => {
+    const on = b.dataset.eng === S.speakEngine;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-selected', on ? 'true' : 'false');
+  });
+}
+
+function renderSpeakPresets() {
+  const box = $('#speakPresets');
+  if (!box.childElementCount) {
+    box.innerHTML = GEMINI_PRESETS.map(([id, zh, style]) =>
+      `<button type="button" data-preset="${id}" title="填入引导词：${style}">${zh}</button>`).join('');
+    box.onclick = e => {
+      const b = e.target.closest('button[data-preset]');
+      if (!b || (S.spkBusy && S.spk)) return;
+      const hit = GEMINI_PRESETS.find(([id]) => id === b.dataset.preset);
+      if (!hit) return;
+      S.speakStyle = hit[2];
+      localStorage.ssSpeakStyle = S.speakStyle;
+      $('#speakStyle').value = S.speakStyle;
+      dropTake();
+      renderSpeakPresets();
+      speakCount();
+    };
+  }
+  const cur = String(S.speakStyle || '').trim();
+  const saving = S.spkBusy && !!S.spk;
+  [...box.children].forEach(b => {
+    const hit = GEMINI_PRESETS.find(([id]) => id === b.dataset.preset);
+    const on = !!hit && hit[2] === cur;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    b.disabled = saving;
+  });
+}
+
+async function syncSpeakEngineUI() {
+  renderSpeakEngine();
+  $('#speakStyleBox').classList.toggle('hide', !isGeminiEngine());
+  if (isGeminiEngine()) {
+    $('#speakStyle').value = S.speakStyle;
+    renderSpeakPresets();
+  }
   renderSpeakTags();
-  renderSpeakSpeed();
-  renderSpeakStutter();
   const select = $('#speakVoice');
+  if (isGeminiEngine()) {
+    S.speakVoiceLoad = null;
+    select.replaceChildren(...GEMINI_VOICES.map(({ name, id }) => new Option(name, id)));
+    const saved = GEMINI_VOICES.some(v => v.id === S.speakGeminiVoice) ? S.speakGeminiVoice : GEMINI_VOICES[0].id;
+    select.value = saved;
+    speakCount();
+    return;
+  }
   select.replaceChildren(new Option('正在载入音色…'));
   const loading = S.speakVoiceLoad = loadSpeakVoices();
   speakCount();
-  $('#voiceOutputRow').classList.toggle('hide', !onPhone());
-  if (onPhone()) { voiceOutput.value = ''; loadVoiceOutputs(); }
-  $('#mSpeak').classList.remove('hide');
-  setTimeout(() => $('#speakText').focus(), 60);
   const { voices, presetsMissing } = await loading;
-  if (S.speakVoiceLoad !== loading) return;
+  if (S.speakVoiceLoad !== loading || isGeminiEngine()) return;
   select.replaceChildren(...voices.map(({ name, id, defaultTag }) => {
     const option = new Option(name, id);
     if (defaultTag) option.dataset.defaultTag = defaultTag;
@@ -3568,6 +3667,20 @@ async function openSpeak() {
     $('#speakErr').classList.remove('hide');
   }
   speakCount();
+}
+
+async function openSpeak() {
+  $('#speakText').value = '';
+  $('#speakErr').classList.add('hide');
+  dropTake();
+  S.dsSeed = ''; S.dsOut = '';
+  renderSpeakSpeed();
+  renderSpeakStutter();
+  $('#voiceOutputRow').classList.toggle('hide', !onPhone());
+  if (onPhone()) { voiceOutput.value = ''; loadVoiceOutputs(); }
+  $('#mSpeak').classList.remove('hide');
+  setTimeout(() => $('#speakText').focus(), 60);
+  await syncSpeakEngineUI();
 }
 
 // 只在打开弹窗时加载预设。账号原先配置的音色始终排在第一位。
@@ -3597,9 +3710,11 @@ function speakCount() {
   const has = !!S.spk;
   const saving = S.spkBusy && has;
   $('#speakVoice').disabled = saving || !!S.speakVoiceLoad;
+  $('#speakStyle').readOnly = saving;
   $('#speakStutterRow').disabled = saving;
   $('#speakText').readOnly = saving;
   $('#speakCancel').disabled = saving;
+  if (isGeminiEngine()) renderSpeakPresets();
   el.className = 'concl ' + (n > SPEAK_MAX ? 'bad' : 'mut');
   el.textContent = n > SPEAK_MAX ? `${n} 字，超过 ${SPEAK_MAX} 字上限`
     : has ? speakSaveNote()
@@ -3638,9 +3753,12 @@ const SPEAK_TAGS = [
 ];
 function renderSpeakTags() {
   const box = $('#speakTags');
-  if (box.childElementCount) return;          // 只画一次
-  box.innerHTML = SPEAK_TAGS.map(([zh, tag]) =>
-    `<button type="button" data-tag="${tag}" title="插到光标处：${tag}。它不会被念出来，只决定这一段怎么说">${zh}</button>`).join('');
+  const mode = isGeminiEngine() ? 'gemini' : 'fish';
+  if (box.dataset.mode === mode && box.childElementCount) return;
+  box.dataset.mode = mode;
+  const list = isGeminiEngine() ? GEMINI_TAGS : SPEAK_TAGS;
+  box.innerHTML = list.map(([zh, tag]) =>
+    `<button type="button" data-tag="${tag}" title="插到光标处：${tag}。它不会被念出来，只控制这段语气或声效">${zh}</button>`).join('');
   box.onclick = e => {
     const b = e.target.closest('button[data-tag]');
     if (b) insertTag(b.dataset.tag);
@@ -3743,7 +3861,7 @@ function stutterText(text, seed = 0) {
   const s = String(text || '');
   if (!s.trim()) return s;
   const seedRef = { n: Math.max(0, Math.floor(Number(seed) || 0)) };
-  return s.split(/(\[[^\]]*\])/).map((seg, i) => (i % 2 === 1 ? seg : stutterSpan(seg, seedRef))).join('');
+  return s.split(/(\[[^\]]*\]|<[^>]*>)/).map((seg, i) => (i % 2 === 1 ? seg : stutterSpan(seg, seedRef))).join('');
 }
 function renderSpeakStutter() {
   const row = $('#speakStutterRow'), sw = $('#speakStutterSw');
@@ -3846,9 +3964,22 @@ function pickAngle(prev) {
    实测它编出过 `[d出]` —— 认不出的标签 fish 多半会念出来，而那正是
    「这段素材毁了」的样子。引号也剥：模型偶尔会把整句括起来。 */
 const DS_TAGS = ['angry', 'emphasis', 'pause'];
-function cleanScript(raw) {
-  return String(raw || '')
-    .replace(/\[([^\]]*)\]/g, (m, t) => DS_TAGS.includes(t.trim()) ? `[${t.trim()}]` : '')
+function cleanScript(raw, engine = S.speakEngine) {
+  const useGemini = engine === 'gemini';
+  let out = String(raw || '');
+  if (useGemini) {
+    out = out
+      .replace(/\[[^\]]*\]/g, '')
+      .replace(/<(\/?)([^>]*)>/g, (m, slash, t) => {
+        const name = t.trim().toLowerCase();
+        return GEMINI_TAG_NAMES.includes(name) ? `<${slash}${name}>` : '';
+      });
+  } else {
+    out = out
+      .replace(/<[^>]*>/g, '')
+      .replace(/\[([^\]]*)\]/g, (m, t) => DS_TAGS.includes(t.trim()) ? `[${t.trim()}]` : '');
+  }
+  return out
     .replace(/[「」『』“”‘’"']/g, '')
     // 🔴 它偶尔会写 `**[chuckling]**` 这种 markdown 强调 —— 星号不剥掉就会被念出来。
     .replace(/[*`#~]/g, '')
@@ -3906,8 +4037,13 @@ async function dsWrite(seed, angle) {
   // 兜底而不是崩：漏传角度的话上面那个 catch 会把它说成「想太久了」，
   // 一个下标错误伪装成网络问题是最难查的那种。
   const [angleName, angleHow] = DS_ANGLES[angle] || DS_ANGLES[DS_ANGLES.length - 1];
-  const choice = await dsChat(DS_SYSTEM + `\n\n这一版用「${angleName}」这种说法：${angleHow}`, seed);
-  const line = cleanScript(dsText(choice));
+  const baseSys = isGeminiEngine()
+    ? DS_SYSTEM
+        .replace(/\[angry\]/g, '<shout>')
+        .replace(/可以在句首或句中用这几个语气标签：[^\n]+/, '可以在句首或句中用这几个声效标签：<shout>（怒吼） <chuckle>（冷笑） <sigh>（叹气） <pause>（停顿），偶尔爆发开头可用 <scream>啊——！</scream>。不要用方括号。')
+    : DS_SYSTEM;
+  const choice = await dsChat(baseSys + `\n\n这一版用「${angleName}」这种说法：${angleHow}`, seed);
+  const line = cleanScript(dsText(choice), S.speakEngine);
   if (!line) throw new Error('DeepSeek 这次什么都没写出来，再点一次');
   return line;
 }
@@ -3943,6 +4079,12 @@ async function speakAi() {
     }
     S.dsSeed = seed; S.dsOut = line; S.dsAngle = angle;
     $('#speakText').value = line;
+    if (isGeminiEngine() && S.speakStyle === GEMINI_PRESETS[4][2]) {
+      S.speakStyle = GEMINI_PRESETS[0][2];
+      localStorage.ssSpeakStyle = S.speakStyle;
+      $('#speakStyle').value = S.speakStyle;
+      renderSpeakPresets();
+    }
     // 🔴 程序改 value **不会**触发 oninput，所以上一版语音得自己扔 ——
     // 不扔的话屏幕上是新词、存下去的是旧声音。
     dropTake();
@@ -3968,12 +4110,14 @@ async function speakAi() {
 /* 🔴 标签清单和人设里那份**同源**，都从 SPEAK_TAGS 长出来 —— 写死第二份的话，
    哪天改了胶囊，人设还在教模型用一个已经没有的标签。 */
 const TAG_NAMES = SPEAK_TAGS.map(([, t]) => t.slice(1, -1));
-const stripTags = s => String(s || '').replace(/\[[^\]]*\]/g, '');
+const stripTags = s => String(s || '').replace(/\[[^\]]*\]|<[^>]*>/g, '');
 /* 比对口径：连空白和 markdown 符号一起去掉。模型爱在标签后面加个空格
    （官方例句也这么写），偶尔还会写 `**[sighing]**` —— 那都不算改词。
    两边同一个口径，否则原文里本来就有的符号会被误判成「它改了」。 */
 const bareWords = s => stripTags(s).replace(/[*`#~\s]/g, '').trim();
-const hasTag = s => new RegExp('\\[(' + TAG_NAMES.join('|') + ')\\]').test(String(s || ''));
+const hasTag = s => isGeminiEngine()
+  ? new RegExp('<\\/?(' + GEMINI_TAG_NAMES.join('|') + ')>', 'i').test(String(s || ''))
+  : new RegExp('\\[(' + TAG_NAMES.join('|') + ')\\]').test(String(s || ''));
 
 const TAG_SYSTEM = `你的任务：给用户这句话加上语音标签，让它被朗读出来的时候有对的语气。
 
@@ -3986,11 +4130,34 @@ ${SPEAK_TAGS.map(([zh, t]) => `${t} ${zh}`).join('　')}
 
 只输出加了标签的那句话本身，不要解释、不要引号、不要换行。`;
 
+const GEMINI_TAG_SYSTEM = `你的任务：给用户这句话加上谷歌大模型语音动作标签，让它被朗读出来的时候有对的语气和爆发力。
+
+🔴 一个字都不许改。不能增字、不能删字、不能换标点、不能调整语序。你只能在原文的字与字之间插入标签。
+
+只能用这几个尖括号标签（不要用方括号）：
+<shout> 怒吼　<chuckle> 冷笑　<sigh> 叹气　<pant> 重喘　<pause> 停顿
+
+标签放在它管的那段话前面。一句话通常一到三个就够，不要每句都塞。
+
+只输出加了标签的那句话本身，不要解释、不要引号、不要换行。`;
+
 /* 纯函数，`tagtest` 自检的就是它。只留认识的标签，然后确认一个字都没被改；
    对不上返回 null —— 宁可这一版不采用，也不能悄悄换掉用户的词。 */
-function keepTags(orig, out) {
-  const cleaned = String(out || '')
-    .replace(/\[([^\]]*)\]/g, (m, t) => TAG_NAMES.includes(t.trim()) ? `[${t.trim()}]` : '')
+function keepTags(orig, out, engine = S.speakEngine) {
+  let cleaned = String(out || '');
+  if (engine === 'gemini') {
+    cleaned = cleaned
+      .replace(/\[[^\]]*\]/g, '')
+      .replace(/<(\/?)([^>]*)>/g, (m, slash, t) => {
+        const name = t.trim().toLowerCase();
+        return GEMINI_TAG_NAMES.includes(name) ? `<${slash}${name}>` : '';
+      });
+  } else {
+    cleaned = cleaned
+      .replace(/<[^>]*>/g, '')
+      .replace(/\[([^\]]*)\]/g, (m, t) => TAG_NAMES.includes(t.trim()) ? `[${t.trim()}]` : '');
+  }
+  cleaned = cleaned
     .replace(/[*`#~]/g, '')
     .replace(/[ \t]+/g, ' ')
     .trim();
@@ -4026,9 +4193,10 @@ async function speakTag() {
   S.tagBusy = true; $('#speakErr').classList.add('hide');
   speakCount();
   try {
-    let line = keepTags(base, dsText(await dsChat(TAG_SYSTEM, base)));
+    const sys = isGeminiEngine() ? GEMINI_TAG_SYSTEM : TAG_SYSTEM;
+    let line = keepTags(base, dsText(await dsChat(sys, base)), S.speakEngine);
     // 改了词就整版作废、再问一次；第二次还改就说出来，绝不悄悄采用。
-    if (!line) line = keepTags(base, dsText(await dsChat(TAG_SYSTEM, base)));
+    if (!line) line = keepTags(base, dsText(await dsChat(sys, base)), S.speakEngine);
     if (!line) throw new Error('它把你的词改了，这一版没要，再点一次');
     $('#speakText').value = line;
     // 🔴 程序改 value **不会**触发 oninput，所以上一版语音得自己扔 ——
@@ -4048,14 +4216,49 @@ async function speakSettings() {
   if (S.fish) return S.fish;
   const r = await api('/api/collections/ss_settings/records?perPage=1');
   const it = (r.items || [])[0] || {};
-  if (!it.fishKey) throw new Error('服务端还没填 fish.audio 的 key');
-  // DeepSeek 的 key 和模型住在同一条记录里：一次请求读完，也省得两处缓存过期。
-  S.fish = { key: it.fishKey, voice: (it.fishVoice || '').trim(),
-             dsKey: it.dsKey || '', dsModel: it.dsModel || DS_MODEL };
+  // 同一条账号配置里放 Fish、谷歌语音网关、DeepSeek 三个密钥，按实际选的引擎检查对应密钥。
+  S.fish = {
+    key: (it.fishKey || '').trim(),
+    voice: (it.fishVoice || '').trim(),
+    dsKey: (it.dsKey || '').trim(),
+    dsModel: it.dsModel || DS_MODEL,
+    geminiUrl: (it.geminiTtsUrl || GEMINI_DEFAULT_URL).trim(),
+    geminiKey: (it.geminiTtsKey || '').trim(),
+  };
   return S.fish;
 }
-async function speakSynthesize(text, voice, speed, signal) {
+function geminiSpeakFail(status, message) {
+  if (status === 401 || status === 403) return '谷歌语音网关认证失败，检查服务端密钥';
+  if (status === 422) return '这句话触发了谷歌安全审核，换个稍微温和一点的说法再试';
+  if (status === 429) return '谷歌语音当前限流或额度到达上限，等一会儿或切「免费语音」';
+  if (status === 503) return '网关还没配置谷歌语音密钥';
+  if (status >= 500) return `谷歌语音服务暂时出错（${status}），稍后重试`;
+  return `谷歌语音合成失败（HTTP ${status}）${message ? '：' + message : ''}`;
+}
+async function speakSynthesize(text, voice, speed, signal, style) {
   const f = await speakSettings();
+  if (isGeminiEngine()) {
+    if (!f.geminiKey) throw new Error('服务端还没填谷歌语音网关密钥');
+    const r = await fetch(f.geminiUrl || GEMINI_DEFAULT_URL, {
+      method: 'POST', signal,
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + f.geminiKey },
+      body: JSON.stringify({
+        input: text,
+        voice: voice || GEMINI_VOICES[0].id,
+        style: String(style || '').trim(),
+        language: 'zh-CN',
+        speed,
+      }),
+    });
+    if (!r.ok) {
+      const errBody = await r.json().catch(() => ({}));
+      throw new Error(geminiSpeakFail(r.status, (errBody.error || {}).message || errBody.message));
+    }
+    const blob = await r.blob();
+    if (!blob.size) throw new Error('回来的音频是空的');
+    return blob;
+  }
+  if (!f.key) throw new Error('服务端还没填 fish.audio 的 key');
   const body = { text, format: 'wav' };      // 🔴 要 WAV：这段还要被散布、导出时
   if (voice || f.voice) body.reference_id = voice || f.voice;
   // 🔴 正常语速**一个字节都不多写**：请求体和加这功能之前逐字节一致，
@@ -4084,7 +4287,7 @@ function speakFail(status) {
 /* 🔴 标签是指令不是内容，不能进名字。`[angry]二营长！` 会变成 `angry 二营长` ——
    侧栏那一行再也说不清这条是什么（Mac 端踩过同一个坑，规则照它来）。 */
 function speakTitle(text) {
-  const spoken = String(text).replace(/\[[^\]]*\]/g, ' ')
+  const spoken = String(text).replace(/\[[^\]]*\]|<[^>]*>/g, ' ')
     .replace(/[<>:"/\\|?*\p{Cc}]/gu, ' ').replace(/\s+/g, ' ').trim();
   if (!/[^\p{P}\p{S}\s]/u.test(spoken)) return '语音';
   const characters = [...spoken];
@@ -4227,12 +4430,13 @@ async function speakGenerate() {
   const { defaultTag } = voice.dataset;
   const take = (S.spk ? S.spk.take : 0) + 1;
   const spoken = S.speakStutter ? stutterText(text, take - 1) : text;
-  const synthesisText = defaultTag && !spoken.startsWith(defaultTag) ? defaultTag + spoken : spoken;
+  const synthesisText = !isGeminiEngine() && defaultTag && !spoken.startsWith(defaultTag) ? defaultTag + spoken : spoken;
+  const styleText = isGeminiEngine() ? $('#speakStyle').value.trim() : '';
   dropTake();
   const request = S.spkRequest = new AbortController();
   S.spkBusy = true; $('#speakErr').classList.add('hide'); speakCount();
   try {
-    const blob = await speakSynthesize(synthesisText, voiceId, S.speakSpeed, request.signal);
+    const blob = await speakSynthesize(synthesisText, voiceId, S.speakSpeed, request.signal, styleText);
     const url = URL.createObjectURL(blob);
     const audio = new Audio(url);
     const d = await new Promise(res => {
@@ -4294,6 +4498,12 @@ async function speakSave() {
 /* 开关记在本地：这是「我平时要不要顺手下到那台 Mac」的偏好，不是某一次的选择。 */
 S.dsBusy = false; S.dsSeed = ''; S.dsOut = ''; S.dsAngle = -1;
 S.tagBusy = false;
+S.speakEngine = SPEAK_ENGINES.some(([id]) => id === localStorage.ssSpeakEngine)
+  ? localStorage.ssSpeakEngine : 'gemini';
+S.speakGeminiVoice = GEMINI_VOICES.some(v => v.id === localStorage.ssSpeakGeminiVoice)
+  ? localStorage.ssSpeakGeminiVoice : GEMINI_VOICES[0].id;
+S.speakStyle = typeof localStorage.ssSpeakStyle === 'string' && localStorage.ssSpeakStyle.trim()
+  ? localStorage.ssSpeakStyle.trim() : GEMINI_PRESETS[0][2];
 S.speakPull = localStorage.ssSpeakPull !== '0';
 // 语速同理：这是「我平时喜欢多快」的偏好，不是某一次的选择。认不出的值退回正常，
 // 免得 localStorage 被写坏之后每次合成都带一个 fish 会拒绝的参数。
@@ -4319,8 +4529,19 @@ $('#speakPullRow').onclick = () => {
 $('#bSpeakAi').onclick = speakAi;
 $('#bSpeakTag').onclick = speakTag;
 $('#speakVoice').onchange = () => {
+  if (isGeminiEngine()) {
+    S.speakGeminiVoice = $('#speakVoice').value;
+    localStorage.ssSpeakGeminiVoice = S.speakGeminiVoice;
+  }
   dropTake();
   $('#speakErr').classList.add('hide');
+  speakCount();
+};
+$('#speakStyle').oninput = () => {
+  S.speakStyle = $('#speakStyle').value.trim();
+  localStorage.ssSpeakStyle = S.speakStyle;
+  dropTake();
+  renderSpeakPresets();
   speakCount();
 };
 $('#speakText').oninput = () => {

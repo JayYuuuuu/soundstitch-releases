@@ -3,7 +3,7 @@
 // playback, or /fish TTS is ever cached; only the static shell is served
 // immediately from cache and refreshed in the background so opening the PWA
 // feels instant even on slow cellular networks.
-const CACHE = 'soundstitch-console-v83';
+const CACHE = 'soundstitch-console-v84';
 const SHELL = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png', './speech-voices.json'];
 const SHELL_SET = new Set(['/', '/index.html', '/manifest.webmanifest', '/icon-192.png', '/icon-512.png', '/speech-voices.json']);
 
